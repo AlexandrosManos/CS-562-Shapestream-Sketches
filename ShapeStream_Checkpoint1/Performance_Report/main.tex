@@ -35,7 +35,10 @@ per epoch) and rewriting the graph state, which rewrites every hash bucket in
 every epoch. Neither more buckets nor less memory closes the gap. A first fix
 that cut the summary to one query (48 to 27 jobs) brought no speedup. The profile
 points to one root cause behind both phases: every epoch touches every bucket, so
-the engine reads and rewrites the whole state. The second fix targets this.
+the engine reads and rewrites the whole state. The second fix, which appends each
+batch's changes as delta files, is correct and, with compaction after every epoch,
+makes the update epochs 15 to 18\% faster; batch extraction is still about twice
+as fast.
 \end{abstract}
 
 \section{Setup}
@@ -240,11 +243,11 @@ Fix~1 (owner: Member~3) changed only \texttt{exact\_agg.py}, on the branch
 \texttt{fix/summarize-once}, in two steps:
 
 \begin{itemize}
-  \item \textbf{v1} (commit \texttt{26589a0}): both slices are tagged with a
+  \item \textbf{v1} (commit \texttt{23b0cd8}): both slices are tagged with a
   \texttt{side} column and summarised by one combined query with a single
   \texttt{collect()}, instead of three \texttt{collect()} calls and two caches per
   slice. Summarise jobs per update epoch: 48 to 27.
-  \item \textbf{v2} (commit \texttt{05dda07}): in addition, the combined slice
+  \item \textbf{v2} (commit \texttt{802ea35}): in addition, the combined slice
   tables are materialised once (persisted and counted), so the query does not
   re-read the slices in each of its branches. Summarise jobs: 37.
 \end{itemize}
@@ -308,7 +311,7 @@ root cause:
   size of the state.
 \end{enumerate}
 
-These are planned, and their effect will be measured with the same sweep.
+Section~\ref{sec:fix2} reports the first implementation of fix~2.
 
 \subsection{Who does what}
 
@@ -388,6 +391,121 @@ increase its memory failures. After that, we will repeat the comparison on a
 larger dataset to test whether the incremental engine overtakes batch extraction
 as the graph grows.
 
+\section{Results of fix 2}
+\label{sec:fix2}
+
+Member~2's implementation of fix~2 (commit \texttt{361b008} on
+\texttt{fix/delta-state}, only \texttt{spark\_state.py}) works as follows. After the
+initial load, each batch appends its insertions and deletions as a small delta file
+(rows marked \texttt{+} or \texttt{-}, with a version) instead of rewriting the buckets.
+Reads combine the base files with their deltas and keep the latest operation of each
+row. When a bucket has collected \texttt{SHAPESTREAM\_COMPACTION\_THRESHOLD} deltas
+(default 8) they are merged into a new base. Bases are written sorted by key, and a
+lookup filters on the touched keys when there are at most
+\texttt{SHAPESTREAM\_MAX\_SELECTIVE\_KEYS} of them (default 2{,}048); otherwise it reads
+whole buckets.
+
+\paragraph{Correctness.} The mock contract and the toy and DBLP hard-case tests pass
+with the default settings, with compaction after every epoch, and with selective reads
+switched on, and every run of the sweeps below produced exactly the reference
+statistics.
+
+\paragraph{Measurements.} We ran four sweeps back to back in one session with the
+reduced grid (4\,GB, 16 buckets, three runs each): the baseline, fix~2 with its
+defaults, fix~2 with compaction after every epoch (threshold~1), and fix~2 with
+selective reads switched on (20{,}000 keys, enough for every DBLP epoch). With the
+defaults, compaction never runs on DBLP, which has only two update epochs, and
+selective reads stay off, because the update epochs touch about 14{,}800 and 5{,}700
+subjects. Table~\ref{tab:fix2} gives the times and Figure~\ref{fig:fix2} the phase
+breakdown. The whole session ran slower than the one of Section~\ref{sec:fix1} (both
+the baseline and batch extraction), so we compare only within the session.
+
+\begin{table}[!htb]
+  \centering\small
+  \caption{Fix~2 against the baseline: time per epoch, mean \(\pm\) standard
+    deviation of three profiled runs (4\,GB, 16 buckets), one session. Changes are
+    relative to the baseline of the same session.}
+  \label{tab:fix2}
+  \begin{tabular}{lrrr}
+    \toprule
+    Configuration & Epoch 0 (s) & Epoch 1 (s) & Epoch 2 (s) \\
+    \midrule
+    Baseline                       & \(22.6 \pm 1.2\) & \(15.9 \pm 1.2\) & \(14.3 \pm 0.6\) \\
+    Fix 2, defaults                & \(22.2 \pm 1.0\) & \(11.7 \pm 0.5\) (\(-26\%\)) & \(14.2 \pm 0.7\) (\(\pm 0\%\)) \\
+    Fix 2, compaction every epoch  & \(22.0 \pm 0.2\) & \(13.5 \pm 0.7\) (\(-15\%\)) & \(11.7 \pm 1.2\) (\(-18\%\)) \\
+    Fix 2, selective reads         & \(23.3 \pm 0.4\) & \(32.9 \pm 0.9\) (\(+108\%\)) & \(32.8 \pm 1.1\) (\(+130\%\)) \\
+    Batch extraction               & \(10.3 \pm 0.6\) & \(5.8 \pm 0.7\) & \(6.5 \pm 0.6\) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=\linewidth]{figures/phase_compare.pdf}
+  \caption{Time per epoch by phase for the baseline, the three configurations of
+    fix~2 and batch extraction (4\,GB, 16 buckets, mean of three runs). Bar height is
+    the measured epoch time; where jobs ran in parallel, the phase segments are scaled
+    to their share of the epoch. Compaction has its own colour.}
+  \label{fig:fix2}
+\end{figure}
+
+\paragraph{Findings.}
+\begin{enumerate}
+  \item \textbf{Writing deltas works as intended.} In every configuration of fix~2
+  the write phase falls from about 6\,s to about 0.5\,s per update epoch.
+
+  \item \textbf{Without compaction, the saving moves to the reads.} Epoch~1 is 26\%
+  faster because its before slice is read before any delta exists. In epoch~2 every
+  read merges the base with its deltas through a window over all columns, which
+  shuffles the bucket contents: the summary grows from 7.2 to 11.0\,s and the lookup
+  from 1.0 to 2.7\,s, and the epoch is no faster than the baseline.
+
+  \item \textbf{Compaction after every epoch is the best configuration.} Compaction
+  costs 3.8 to 4.4\,s per epoch, but the next reads then use a clean base, and the
+  summary falls to 4.4 to 5.4\,s, below the baseline's 7 to 8.6\,s. A likely reason
+  is that a compacted base is one sorted file per bucket, while the baseline's buckets
+  hold several smaller files. Each compaction still rewrote all 16 buckets of every
+  table, for the reason given in Section~3.1: every bucket contains a touched
+  subject.
+
+  \item \textbf{Selective reads with a list of keys are harmful at this scale.} The
+  extra 20 to 21\,s per epoch is spent outside Spark jobs, on the driver: collecting about
+  15{,}000 keys and planning queries with \texttt{isin} filters over that many literals.
+  With the default limit of 2{,}048 keys this path is off on DBLP.
+
+  \item \textbf{Batch extraction is still about twice as fast.} The best configuration
+  takes 11.7 to 13.5\,s per update epoch, against 5.8 to 6.5\,s for batch extraction.
+\end{enumerate}
+
+\subsection{Recommendations for fix 2}
+
+\begin{enumerate}
+  \item \textbf{Compact after every epoch by default} (threshold~1) until reads
+  through deltas are cheaper. Merging the latest operation with a window over all
+  columns costs more than compacting; a cheaper merge, for example an anti-join of the
+  base with the deleted rows followed by a union with the inserted ones, may change
+  this.
+
+  \item \textbf{Replace or drop the selective read with an \texttt{isin} list.} A
+  broadcast semi-join with the touched keys avoids planning with thousands of literals.
+  If a selective read is kept, the key limit must stay low enough that the driver cost
+  cannot exceed the reading cost it saves.
+
+  \item \textbf{Target the remaining whole-state work.} Compaction and the slice reads
+  still touch every bucket on DBLP, so both still grow with the size of the state.
+  Merging only the deltas that changed and, above all, the larger dataset planned in
+  Section~3.6 will show whether this cost falls behind
+  batch extraction as the graph grows.
+
+  \item \textbf{Keep the rules of Section 3.} Every recommendation must keep the runs
+  exact, keep the phase labels (including \texttt{compact} and \texttt{reverse\_keys}),
+  and expose new settings as environment variables, so the same sweep can measure it.
+\end{enumerate}
+
+\paragraph{Next measurements.} After the changes above: the reduced grid again for
+the baseline and the updated fix~2, then \texttt{fix/both} (fix~2 with fix~1's single
+query, now that writing no longer dominates), and the full grid on the best branch.
+
 \section*{Reproducing the results}
 
 The instrumentation is on the branch \texttt{profiling}
@@ -398,8 +516,16 @@ python scripts_team/run_sweep.py --name s1         # full grid, 24 runs, ~16 min
 python scripts_team/plot_profile.py runs/sweep/s1  # figures and CSV tables
 # reduced grid used to compare branches (~8 min each)
 python scripts_team/run_sweep.py --name s2-base --memory 4g --buckets 16
+# fix 2 variants (on fix/delta-state), then the comparison figure
+SHAPESTREAM_COMPACTION_THRESHOLD=1 python scripts_team/run_sweep.py \
+    --name s3-delta-c1 --memory 4g --buckets 16 --no-overhead-check
+python scripts_team/plot_compare.py --out runs/sweep/compare_s3 \
+    s3-base=Baseline s3-delta="Fix 2" s3-delta-c1="Fix 2 + compact" \
+    s3-delta-sel="Fix 2 + selective"
 \end{verbatim}
 The numbers behind every figure and table are in \texttt{data/}
-(\texttt{summary\_s1.csv}, and \texttt{summary\_s2-*.csv} for Table~\ref{tab:fix1}).
+(\texttt{summary\_s1.csv}, \texttt{summary\_s2-*.csv} for Table~\ref{tab:fix1},
+and \texttt{summary\_s3-*.csv}, \texttt{latency\_compare\_s3.csv} and
+\texttt{phase\_compare\_s3.csv} for Section~\ref{sec:fix2}).
 
 \end{document}

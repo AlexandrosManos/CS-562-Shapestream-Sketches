@@ -1,0 +1,16 @@
+series,runs,epoch,mean_s,sd_s
+Baseline,3,0,22.615,1.239
+Baseline,3,1,15.853,1.16
+Baseline,3,2,14.282,0.614
+Fix 2,3,0,22.227,0.964
+Fix 2,3,1,11.676,0.473
+Fix 2,3,2,14.213,0.692
+Fix 2 + compact,3,0,21.99,0.227
+Fix 2 + compact,3,1,13.483,0.69
+Fix 2 + compact,3,2,11.721,1.195
+Fix 2 + selective,3,0,23.308,0.438
+Fix 2 + selective,3,1,32.917,0.88
+Fix 2 + selective,3,2,32.813,1.142
+Batch,3,0,10.296,0.625
+Batch,3,1,5.788,0.742
+Batch,3,2,6.535,0.618
