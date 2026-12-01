@@ -5,6 +5,7 @@ from shapestream.common import RDF_TYPE
 from pyspark.sql.window import Window
 from pyspark.sql import functions as F
 from engine.contracts import TouchedSlice
+from engine import profiling
 from pathlib import Path
 import shutil
 import tempfile
@@ -102,23 +103,27 @@ class SparkState:
             type_events = latest_events.filter((F.col("p") == RDF_TYPE) & (F.col("okind") == "iri"))
             triple_events = latest_events.filter(F.col("p") != RDF_TYPE)
 
-            type_s_buckets, triple_s_buckets, triple_o_buckets = self._event_buckets(latest_events)
+            with profiling.phase(self.session, "event_buckets"):
+                type_s_buckets, triple_s_buckets, triple_o_buckets = self._event_buckets(latest_events)
 
             # i have both direct and indirect changes on the graph after getting the info from the batch
             direct_sub = latest_events.select("s").distinct()
             reverse_subset = self._read_buckets("reverse_refs", type_s_buckets, self.reverse_refs_schema)
             indir_sub = reverse_subset.join(type_events, reverse_subset["o"] == type_events["s"], how="inner").select(reverse_subset["s"]).distinct()
             touched = direct_sub.union(indir_sub).distinct()
-            touched = touched.localCheckpoint(eager=True) 
+            with profiling.phase(self.session, "touched"):
+                touched = touched.localCheckpoint(eager=True)
 
-            touched_buckets = self._get_bucket_ids(touched, "s")
+            with profiling.phase(self.session, "touched_buckets"):
+                touched_buckets = self._get_bucket_ids(touched, "s")
             data_subset = self._read_buckets("data_triples", touched_buckets, self.data_triples_schema)
             types_subset = self._read_buckets("entity_types", touched_buckets, self.entity_types_schema)
             triples_bef = touched.join(data_subset, on="s", how="inner")
             types_bef = touched.join(types_subset, on="s", how="inner")
 
             iri_triples_bef = triples_bef.filter(F.col("okind") == "iri")
-            obj_buckets_bef = self._get_bucket_ids(iri_triples_bef, "o")
+            with profiling.phase(self.session, "obj_buckets_before"):
+                obj_buckets_bef = self._get_bucket_ids(iri_triples_bef, "o")
             obj_types_subset = self._read_buckets("entity_types", obj_buckets_bef, self.entity_types_schema)
             obj_types_bef = iri_triples_bef.join(obj_types_subset, iri_triples_bef["o"] == obj_types_subset["s"], how="inner").select(iri_triples_bef["o"], obj_types_subset["cls"]).distinct()
             
@@ -254,7 +259,9 @@ class SparkState:
 
         path = f"{self.state_dir.rstrip('/')}/batch_{self.state_version}/{table}"
 
-        self._with_bucket(updated, key).write.mode("overwrite").partitionBy("bucket").parquet(path)
+        with profiling.phase(self.session, f"write.{table}"):
+            self._with_bucket(updated, key).write.mode("overwrite").partitionBy("bucket").parquet(path)
+        profiling.record("buckets", table=table, rewritten=len(affected), total=self.num_buckets)
 
         for bucket_id in affected:
             bucket_path = f"{path}/bucket={bucket_id}"
