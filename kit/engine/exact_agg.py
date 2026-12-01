@@ -95,17 +95,35 @@ class ExactAggregator:
         # Imported lazily so Spark-free unit checks work locally without PySpark
         from functools import reduce
 
+        from pyspark import StorageLevel
         from pyspark.sql import DataFrame
         from pyspark.sql import functions as F
-        from shapestream.common import BNODE, IRI_ANY, UNTYPED, XSD_STRING
 
         def tagged(pick) -> DataFrame:
             parts = [pick(s).withColumn("side", F.lit(side)) for side, s in slices.items()]
             return reduce(DataFrame.unionByName, parts).distinct()
 
+        # Materialise each input once (reading the state buckets and joining with the
+        # touched subjects happens here, one job per table); the aggregation below then
+        # reads these small cached tables instead of re-evaluating the lazy slices in
+        # every branch of the query.
         types = tagged(lambda s: s.types_df.select("s", "cls"))
         data = tagged(lambda s: s.data_df.select("s", "p", "o", "okind", "dt", "lang"))
         obj_types = tagged(lambda s: s.obj_types_df.select("o", F.col("cls").alias("otype")))
+        cached = [df.persist(StorageLevel.MEMORY_AND_DISK) for df in (types, data, obj_types)]
+        try:
+            for df in cached:
+                df.count()
+            return self._aggregate_tagged(slices, types, data, obj_types)
+        finally:
+            for df in cached:
+                df.unpersist()
+
+    @staticmethod
+    def _aggregate_tagged(slices, types, data, obj_types) -> Dict[str, SliceCounts]:
+        """The combined aggregation of _summarize_slices on already tagged inputs."""
+        from pyspark.sql import functions as F
+        from shapestream.common import BNODE, IRI_ANY, UNTYPED, XSD_STRING
 
         subjects = types.select("side", "s").union(data.select("side", "s")).distinct()
         subj_cls = subjects.join(types, ["side", "s"], "left").select(
