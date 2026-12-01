@@ -48,8 +48,15 @@ class ExactAggregator:
         after_slice: Optional[TouchedSlice],
     ) -> None:
         """Atomically subtract before_slice counts and add after_slice counts."""
-        summary_before = self._summarize_slice(before_slice) if before_slice is not None else None
-        summary_after = self._summarize_slice(after_slice) if after_slice is not None else None
+        from engine import profiling
+
+        summary_before = summary_after = None
+        if before_slice is not None:
+            with profiling.phase(before_slice.types_df.sparkSession, "summarize.before"):
+                summary_before = self._summarize_slice(before_slice)
+        if after_slice is not None:
+            with profiling.phase(after_slice.types_df.sparkSession, "summarize.after"):
+                summary_after = self._summarize_slice(after_slice)
 
         if summary_before is not None:
             self._validate_subtraction(summary_before)

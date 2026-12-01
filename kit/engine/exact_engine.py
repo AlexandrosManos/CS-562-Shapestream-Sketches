@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pyspark.sql import DataFrame, SparkSession
 
+from . import profiling
 from .contracts import StatsTuple
 from .exact_agg import ExactAggregator
 from .spark_state import SparkState
@@ -10,7 +11,9 @@ from .spark_state import SparkState
 
 class ExactEngine:
     def __init__(self, spark: SparkSession, state_dir: str | None = None) -> None:
-        self.state = SparkState(spark, state_dir=state_dir)
+        self.spark = spark
+        profiling.apply_spark_overrides(spark)
+        self.state = SparkState(spark, state_dir=state_dir, num_buckets=profiling.num_buckets())
         self.aggregator = ExactAggregator()
         self._last_batch_id: int | None = None
         self._failed = False
@@ -29,10 +32,14 @@ class ExactEngine:
             # Each slice covers the subjects affected by this batch, including subjects
             # that point to an object whose type changed. Spark can read both slices
             # lazily during update(), so their backing files must survive that call.
-            before, after = self.state.apply_batch(batch_df)
-            # Subtract the subjects' old contributions and add their new ones.
-            self.aggregator.update(before, after)
-            self.state.cleanup()
+            with profiling.phase(self.spark, "engine"):
+                with profiling.phase(self.spark, "state.apply_batch"):
+                    before, after = self.state.apply_batch(batch_df)
+                # Subtract the subjects' old contributions and add their new ones.
+                with profiling.phase(self.spark, "agg.update"):
+                    self.aggregator.update(before, after)
+                with profiling.phase(self.spark, "state.cleanup"):
+                    self.state.cleanup()
         except Exception:
             # A failure can leave the graph ahead of its counts. Block further reads
             # and updates on this instance because replay assumes they are in sync.
