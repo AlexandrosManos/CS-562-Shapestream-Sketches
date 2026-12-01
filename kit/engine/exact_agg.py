@@ -50,13 +50,16 @@ class ExactAggregator:
         """Atomically subtract before_slice counts and add after_slice counts."""
         from engine import profiling
 
-        summary_before = summary_after = None
-        if before_slice is not None:
-            with profiling.phase(before_slice.types_df.sparkSession, "summarize.before"):
-                summary_before = self._summarize_slice(before_slice)
-        if after_slice is not None:
-            with profiling.phase(after_slice.types_df.sparkSession, "summarize.after"):
-                summary_after = self._summarize_slice(after_slice)
+        slices = {side: s for side, s in (("before", before_slice), ("after", after_slice))
+                  if s is not None}
+        summaries: Dict[str, SliceCounts] = {}
+        if slices:
+            spark = next(iter(slices.values())).types_df.sparkSession
+            # one Spark query for both slices (was 3 collects + 2 caches per slice)
+            with profiling.phase(spark, "summarize.both"):
+                summaries = self._summarize_slices(slices)
+        summary_before = summaries.get("before")
+        summary_after = summaries.get("after")
 
         if summary_before is not None:
             self._validate_subtraction(summary_before)
@@ -79,65 +82,69 @@ class ExactAggregator:
             if self.constraints.get(key, 0) < value:
                 raise ValueError(f"Negative count for constraint: {key}")
 
-    def _summarize_slice(self, slice_data: TouchedSlice) -> SliceCounts:
-        """Aggregate a TouchedSlice in Spark into compact SliceCounts (handles Untyped & IRI)."""
+    def _summarize_slices(self, slices: Dict[str, TouchedSlice]) -> Dict[str, SliceCounts]:
+        """Aggregate several TouchedSlices into SliceCounts with ONE Spark query.
+
+        Each slice is tagged with a `side` column ("before"/"after"), and `side` is part
+        of every join and grouping key, so the slices never mix. Class counts, property
+        histograms and constraint counts are unioned into one result (kind, cls, p, key, n)
+        and collected once. Per side, the counts are the same as summarising the slice
+        on its own: Untyped subjects, untyped IRI objects (IRI_ANY), literal datatypes
+        (XSD_STRING default) and blank nodes are handled as before.
+        """
         # Imported lazily so Spark-free unit checks work locally without PySpark
+        from functools import reduce
+
+        from pyspark.sql import DataFrame
         from pyspark.sql import functions as F
         from shapestream.common import BNODE, IRI_ANY, UNTYPED, XSD_STRING
 
-        types = slice_data.types_df.select("s", "cls").distinct()
-        data = slice_data.data_df.select("s", "p", "o", "okind", "dt", "lang").distinct().cache()
-        subjects = types.select("s").union(data.select("s")).distinct()
-        subj_cls = (
-            subjects.join(types, "s", "left")
-            .select("s", F.coalesce("cls", F.lit(UNTYPED)).alias("cls"))
-            .cache()
-        )
-        try:
-            classes = {
-                r["cls"]: int(r["n"])
-                for r in subj_cls.groupBy("cls").agg(F.count("*").alias("n")).collect()
-            }
-            if not classes:
-                return SliceCounts()
+        def tagged(pick) -> DataFrame:
+            parts = [pick(s).withColumn("side", F.lit(side)) for side, s in slices.items()]
+            return reduce(DataFrame.unionByName, parts).distinct()
 
-            per_sp = data.groupBy("s", "p").agg(F.count("*").alias("k"))
-            hist_rows = (
-                per_sp.join(subj_cls, "s")
-                .groupBy("cls", "p", "k")
-                .agg(F.count("*").alias("cnt"))
-                .collect()
-            )
-            prop_hists: Dict[Tuple[str, str], Dict[int, int]] = {}
-            for r in hist_rows:
-                hist = prop_hists.setdefault((r["cls"], r["p"]), {})
-                hist[int(r["k"])] = int(r["cnt"])
+        types = tagged(lambda s: s.types_df.select("s", "cls"))
+        data = tagged(lambda s: s.data_df.select("s", "p", "o", "okind", "dt", "lang"))
+        obj_types = tagged(lambda s: s.obj_types_df.select("o", F.col("cls").alias("otype")))
 
-            obj_types = slice_data.obj_types_df.select("o", F.col("cls").alias("otype")).distinct()
-            vt = (
-                data.join(obj_types, "o", "left")
-                .select(
-                    "s",
-                    "p",
-                    F.when(F.col("okind") == "literal", F.coalesce("dt", F.lit(XSD_STRING)))
-                    .when(F.col("okind") == "bnode", F.lit(BNODE))
-                    .otherwise(F.coalesce("otype", F.lit(IRI_ANY)))
-                    .alias("vtype"),
-                )
-                .distinct()
-            )
-            cons_rows = (
-                vt.join(subj_cls, "s")
-                .groupBy("cls", "p", "vtype")
-                .agg(F.count("*").alias("n"))
-                .collect()
-            )
-            constraints = {(r["cls"], r["p"], r["vtype"]): int(r["n"]) for r in cons_rows}
-            return SliceCounts(classes=classes, prop_hists=prop_hists, constraints=constraints)
-        finally:
-            subj_cls.unpersist()
-            data.unpersist()
-        
+        subjects = types.select("side", "s").union(data.select("side", "s")).distinct()
+        subj_cls = subjects.join(types, ["side", "s"], "left").select(
+            "side", "s", F.coalesce("cls", F.lit(UNTYPED)).alias("cls"))
+
+        none = F.lit(None).cast("string")
+        classes = (subj_cls.groupBy("side", "cls").agg(F.count("*").alias("n"))
+                   .select("side", F.lit("class").alias("kind"), "cls", none.alias("p"),
+                           none.alias("key"), "n"))
+
+        per_sp = data.groupBy("side", "s", "p").agg(F.count("*").alias("k"))
+        hists = (per_sp.join(subj_cls, ["side", "s"])
+                 .groupBy("side", "cls", "p", "k").agg(F.count("*").alias("n"))
+                 .select("side", F.lit("hist").alias("kind"), "cls", "p",
+                         F.col("k").cast("string").alias("key"), "n"))
+
+        vtype = (F.when(F.col("okind") == "literal", F.coalesce("dt", F.lit(XSD_STRING)))
+                 .when(F.col("okind") == "bnode", F.lit(BNODE))
+                 .otherwise(F.coalesce("otype", F.lit(IRI_ANY))))
+        vt = (data.join(obj_types, ["side", "o"], "left")
+              .select("side", "s", "p", vtype.alias("vtype")).distinct())
+        cons = (vt.join(subj_cls, ["side", "s"])
+                .groupBy("side", "cls", "p", "vtype").agg(F.count("*").alias("n"))
+                .select("side", F.lit("cons").alias("kind"), "cls", "p",
+                        F.col("vtype").alias("key"), "n"))
+
+        rows = classes.unionByName(hists).unionByName(cons).collect()
+
+        out = {side: SliceCounts() for side in slices}
+        for r in rows:
+            c, n = out[r["side"]], int(r["n"])
+            if r["kind"] == "class":
+                c.classes[r["cls"]] = n
+            elif r["kind"] == "hist":
+                c.prop_hists.setdefault((r["cls"], r["p"]), {})[int(r["key"])] = n
+            else:
+                c.constraints[(r["cls"], r["p"], r["key"])] = n
+        return out
+
     def _apply_counts(self, counts: SliceCounts, sign: int) -> None:
         """Apply signed (+1 or -1) SliceCounts to in-memory dicts and prune zeros."""
         if sign not in (1, -1):
