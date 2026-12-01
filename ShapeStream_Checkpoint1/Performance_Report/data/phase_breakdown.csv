@@ -1,0 +1,7 @@
+kind,epoch,runner / streaming,state: lookup & slices,state: rewrite buckets,agg: summarize slices,state: cleanup,batch extraction,outside Spark jobs
+batch,0,0.246,0.0,0.0,0.0,0.0,9.852,0.0
+batch,1,0.015,0.0,0.0,0.0,0.0,5.871,0.0
+batch,2,0.012,0.0,0.0,0.0,0.0,5.649,0.0
+incremental,0,3.374,3.429,3.956,10.814,0.0,0.0,0.435
+incremental,1,0.247,0.783,5.339,7.588,0.0,0.0,0.0
+incremental,2,0.119,1.103,6.009,6.748,0.0,0.0,0.0

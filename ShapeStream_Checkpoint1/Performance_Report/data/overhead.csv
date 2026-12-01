@@ -1,0 +1,7 @@
+kind,driver_memory,num_buckets,epoch,unprofiled_s,profiled_s,overhead_pct
+batch,4g,,0,9.402,9.791,4.1
+batch,4g,,1,5.074,5.448,7.4
+batch,4g,,2,4.789,5.133,7.2
+incremental,4g,16,0,20.875,22.009,5.4
+incremental,4g,16,1,13.7,13.433,-2.0
+incremental,4g,16,2,12.643,12.418,-1.8

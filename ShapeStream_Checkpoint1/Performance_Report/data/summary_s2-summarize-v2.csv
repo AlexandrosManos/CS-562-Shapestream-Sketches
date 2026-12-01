@@ -1,0 +1,13 @@
+run_id,kind,dataset,source,driver_memory,num_buckets,shuffle_partitions,profile,rep,status,reason,returncode,wall_s,oom_seen,exact,epoch0_s,epoch1_s,epoch2_s,epoch3_s,epoch4_s,epoch5_s,epoch0_state_mb,epoch1_state_mb,epoch2_state_mb,epoch3_state_mb,epoch4_state_mb,epoch5_state_mb
+inc_dblp_file_b16_m4g_s8_prof_r1,incremental,dblp,file,4g,16,8,True,1,done,,0,56.1,False,yes,24.905,14.009,13.484,,,,52.871,106.69,106.781,,,
+bat_dblp_snapshot_batch_m4g_s8_prof_r1,batch,dblp,snapshot,4g,,8,True,1,done,,0,24.7,False,,9.248,5.2,5.426,,,,,,,,,
+inc_dblp_file_b16_m4g_s8_noprof_r1,incremental,dblp,file,4g,16,8,False,1,done,,0,57.1,False,yes,26.642,13.643,12.981,,,,52.871,106.69,106.781,,,
+bat_dblp_snapshot_batch_m4g_s8_noprof_r1,batch,dblp,snapshot,4g,,8,False,1,done,,0,25.7,False,,10.149,5.806,5.193,,,,,,,,,
+inc_dblp_file_b16_m4g_s8_prof_r2,incremental,dblp,file,4g,16,8,True,2,done,,0,54.3,False,yes,24.167,13.683,12.8,,,,52.871,106.69,106.781,,,
+bat_dblp_snapshot_batch_m4g_s8_prof_r2,batch,dblp,snapshot,4g,,8,True,2,done,,0,25.4,False,,9.597,5.61,5.496,,,,,,,,,
+inc_dblp_file_b16_m4g_s8_noprof_r2,incremental,dblp,file,4g,16,8,False,2,done,,0,54.6,False,yes,23.434,13.688,13.348,,,,52.871,106.69,106.781,,,
+bat_dblp_snapshot_batch_m4g_s8_noprof_r2,batch,dblp,snapshot,4g,,8,False,2,done,,0,23.3,False,,8.529,5.246,5.001,,,,,,,,,
+inc_dblp_file_b16_m4g_s8_prof_r3,incremental,dblp,file,4g,16,8,True,3,done,,0,57.0,False,yes,24.87,14.966,13.383,,,,52.871,106.69,106.781,,,
+bat_dblp_snapshot_batch_m4g_s8_prof_r3,batch,dblp,snapshot,4g,,8,True,3,done,,0,25.0,False,,10.41,5.016,4.771,,,,,,,,,
+inc_dblp_file_b16_m4g_s8_noprof_r3,incremental,dblp,file,4g,16,8,False,3,done,,0,55.5,False,yes,25.306,13.484,13.24,,,,52.871,106.69,106.781,,,
+bat_dblp_snapshot_batch_m4g_s8_noprof_r3,batch,dblp,snapshot,4g,,8,False,3,done,,0,25.3,False,,10.159,5.713,4.937,,,,,,,,,
