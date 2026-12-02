@@ -240,11 +240,11 @@ Fix~1 (owner: Member~3) changed only \texttt{exact\_agg.py}, on the branch
 \texttt{fix/summarize-once}, in two steps:
 
 \begin{itemize}
-  \item \textbf{v1} (commit \texttt{26589a0}): both slices are tagged with a
+  \item \textbf{v1} (commit \texttt{23b0cd8}): both slices are tagged with a
   \texttt{side} column and summarised by one combined query with a single
   \texttt{collect()}, instead of three \texttt{collect()} calls and two caches per
   slice. Summarise jobs per update epoch: 48 to 27.
-  \item \textbf{v2} (commit \texttt{05dda07}): in addition, the combined slice
+  \item \textbf{v2} (commit \texttt{802ea35}): in addition, the combined slice
   tables are materialised once (persisted and counted), so the query does not
   re-read the slices in each of its branches. Summarise jobs: 37.
 \end{itemize}
