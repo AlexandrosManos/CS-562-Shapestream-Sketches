@@ -1,0 +1,4 @@
+{"seq": 16, "epoch": 4, "op": "+", "s": "http://example.org/paper1", "p": "http://example.org/author", "o": "Alice", "okind": "literal", "dt": "http://www.w3.org/2001/XMLSchema#string", "lang": null}
+{"seq": 17, "epoch": 4, "op": "+", "s": "http://example.org/s2", "p": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", "o": "http://example.org/Article", "okind": "iri", "dt": null, "lang": null}
+{"seq": 18, "epoch": 4, "op": "+", "s": "http://example.org/v0", "p": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", "o": "http://example.org/Conference", "okind": "iri", "dt": null, "lang": null}
+{"seq": 19, "epoch": 4, "op": "-", "s": "http://example.org/paper0", "p": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", "o": "http://example.org/Review", "okind": "iri", "dt": null, "lang": null}
