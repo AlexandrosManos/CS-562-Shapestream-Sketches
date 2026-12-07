@@ -1,7 +1,7 @@
 from __future__ import annotations
 from pyspark.sql import SparkSession, DataFrame
 from pyspark.sql.types import StructType, StructField, StringType
-from shapestream.common import RDF_TYPE
+from shapestream.common import RDF_TYPE, UNTYPED, BNODE, IRI_ANY, XSD_STRING
 from pyspark.sql.window import Window
 from pyspark.sql import functions as F
 from engine.contracts import TouchedSlice
@@ -88,7 +88,24 @@ class SparkState:
             self.reverse_refs_schema
         )
 
+    def get_active_memberships(self, kind: str, keys_df: DataFrame) -> DataFrame:
+        if kind == "class":
+            return (self._get_class_memberships().join(keys_df.select("cls"), on="cls", how="left_semi").select("cls", "s").distinct())
 
+        if kind == "property":
+            return (self._get_class_memberships().join(self.data_triples.select("s", "p").distinct(), on="s", how="inner").join(keys_df.select("cls", "p"), on=["cls", "p"], how="left_semi").select("cls", "p", "s").distinct())
+
+        if kind == "constraint":
+            obj_types = self.entity_types.select(F.col("s").alias("o"), F.col("cls").alias("otype")).distinct()
+            data = self.data_triples.join(obj_types, on="o", how="left")
+            vtype = F.when(F.col("okind") == "literal", F.coalesce("dt", F.lit(XSD_STRING))).when(F.col("okind") == "bnode", F.lit(BNODE)).otherwise(F.coalesce("otype", F.lit(IRI_ANY)))
+            vt = data.select("s", "p", vtype.alias("vtype")).distinct()
+
+            return self._get_class_memberships().join(vt, on="s", how="inner").join(keys_df.select("cls", "p", "vtype"), on=["cls", "p", "vtype"], how="left_semi").select("cls", "p", "vtype", "s").distinct()
+
+        raise ValueError(f"Invalid membership kind: {kind}")
+
+    
     def apply_batch(self, batch_df:DataFrame) -> tuple[TouchedSlice, TouchedSlice]:
 
         # i find same triples to keep the latest change 
@@ -195,6 +212,20 @@ class SparkState:
     ###################
     # psilo prive
     ##################
+    def _get_class_memberships(self) -> DataFrame:
+        types = self.entity_types.select("s", "cls").distinct()
+
+        subjects = self.data_triples.select("s").distinct()
+
+        untyped = (
+            subjects
+            .join(types.select("s"), on="s", how="left_anti")
+            .withColumn("cls", F.lit(UNTYPED))
+        )
+
+        return types.unionByName(untyped)
+
+    
     def _bucket_expr(self, col):
         return F.pmod(F.xxhash64(col), F.lit(self.num_buckets)).cast("int")
 
