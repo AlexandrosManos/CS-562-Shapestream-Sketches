@@ -1,0 +1,421 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{url}
+\usepackage{float}
+
+\usepackage[margin=27mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{placeins}
+
+% Until each file is uploaded, display a labelled placeholder.
+\newcommand{\plotplaceholder}[2]{%
+  \IfFileExists{figures/#1}{%
+    \includegraphics[width=\linewidth]{figures/#1}%
+  }{%
+    \fbox{%
+      \begin{minipage}[c][42mm][c]{0.92\linewidth}
+        \centering
+        {\color{accent}\bfseries #2}\par\medskip
+        Figure to be added\par\smallskip
+        {\small\ttfamily\detokenize{#1}}
+      \end{minipage}%
+    }%
+  }%
+}
+
+\definecolor{ink}{HTML}{172D3C}
+\definecolor{accent}{HTML}{176B70}
+
+\title{%
+  {\large CS-562 -- Advanced Topics in Databases}\\[0.5em]
+  \textbf{ShapeStream Sketches (Team A1)}\\[0.3em]
+  {\large\color{accent} Checkpoint 1: The Exact Incremental Engine}%
+}
+
+\author{%
+  \textbf{\textit{Authors}}\\[0.4em]
+  George Kiosklis (csd5127) \\
+  Dimitris Makrogiannis (csdp1530) \\
+  Alexandros Manos (csdp1511)\\
+  Anastasis Lolas (csdp1503)\\
+  Christa Maria Rauschenbach (csdp1513) \\[0.6em]
+  {\small\url{https://github.com/AlexandrosManos/CS-562-Shapestream-Sketches}}
+}
+
+\date{November 2026}
+
+\begin{document}
+
+\color{ink}
+\maketitle
+
+\section{Introduction}
+
+A knowledge graph changes as triples are inserted and deleted. These
+updates can change the SHACL shapes that describe its entities. For
+example, suppose that every article in a snapshot has at least one
+author. Deleting the only author of one article lowers the observed
+minimum from one to zero. A shape extracted from the previous snapshot
+would miss that change.
+
+Checkpoint~1 focuses on the exact incremental engine. We ask whether
+processing the changes between two snapshots produces the same
+constraints and support counts as extracting them from the new snapshot
+in full. We also examine the time and state required to maintain those
+statistics. This engine provides the reference for Team~A1's later
+experiments with sketches.
+
+\section{Datasets and experimental setup}
+
+The input is a stream of RDF triple insertions and deletions, grouped
+into epochs. Epoch~0 loads the initial snapshot. Each subsequent epoch
+contains the changes needed to obtain the next snapshot.
+Table~\ref{tab:streams} gives the event counts recorded for the two
+full streams in our setup.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Number of input events in each full stream.}
+  \label{tab:streams}
+  \begin{tabular}{lrrr}
+    \toprule
+    Dataset & Epoch 0 & Epoch 1 & Epoch 2 \\
+    \midrule
+    Toy knowledge graph      & 6,972     & 589    & 597    \\
+    DBLP (1\% subject sample) & 2,959,776 & 66,878 & 35,774 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The toy graph allows us to inspect changes individually. Its first
+update epoch contains 390 insertions and 199 deletions. Its second
+contains 395 insertions and 202 deletions. The DBLP stream illustrates
+why incremental processing is worth measuring: after an initial load
+of nearly three million events, each update epoch contains fewer than
+67,000 events.
+
+The setup log records Python~3.12.15, PySpark~4.2.0, and a Spark session
+with 10 cores. The setup check reached Kafka and found the snapshots,
+streams, and three reference statistics files for each dataset. The
+course brief specifies a 1\% DBLP subject sample for the graded
+evaluation.
+
+\section{Exact incremental engine}
+
+\subsection{Statistics maintained}
+
+For each class \(C\), the engine tracks the number of entities \(|C|\).
+A subject is counted under every class it has. A subject without an
+\texttt{rdf:type} is counted under \texttt{urn:shapestream:Untyped}.
+
+For each property \(p\) of \(C\), the engine tracks the support, i.e.\
+the number of members of \(C\) with at least one value for \(p\), and
+two cardinality bounds. The maximum cardinality \texttt{max\_count} is
+the largest number of \(p\)-values held by any member of \(C\). The
+minimum cardinality \texttt{min\_count} is 1 if every member of \(C\)
+has \(p\) (support equals \(|C|\)) and 0 otherwise. For example, an
+article with two authors contributes one to the support of the author
+property and two to the candidates for its \texttt{max\_count}.
+
+The engine also tracks the support of each value-type constraint
+\((C,p,T)\). This is the number of members of \(C\) with at least one
+\(p\)-value of type \(T\). The type \(T\) is the class of an IRI object
+(\texttt{urn:shapestream:IRI} if the object is untyped) or the datatype
+of a literal. Its confidence is
+\[
+  \mathrm{confidence}(C,p,T)
+  = \frac{\mathrm{support}(C,p,T)}{|C|}.
+\]
+
+\subsection{Distributed state}
+
+The full graph does not fit in the driver, so the engine keeps it in
+Spark as three Parquet tables: the type assertions of each subject, its
+other triples, and a reverse index from each IRI object to the subjects
+that reference it. The first two tables are hash-partitioned by subject
+into 16 buckets and the reverse index by object. A micro-batch rewrites
+only the buckets that contain one of its changes, as a new version.
+Earlier versions are deleted once the batch has been aggregated.
+
+The driver holds only the statistics. For every pair \((C,p)\) it keeps
+a histogram that maps each positive count \(k \ge 1\) to how many members
+of \(C\) have exactly \(k\) values for \(p\). Support is the sum of the
+histogram, and \texttt{max\_count} is its largest non-empty \(k\). The
+size of this summary depends on the number of classes, properties and
+distinct value counts, not on the number of entities. On DBLP it stays
+around 400\,KB.
+
+\subsection{Processing a micro-batch}
+
+Within a batch, the engine keeps only the latest event of each triple,
+by sequence number, so each triple ends in the state given by its last
+event in the batch. It then determines the \emph{touched
+subjects}: every subject that occurs in the batch, plus every subject
+that references an object whose \texttt{rdf:type} the batch changes.
+The second set comes from the reverse index.
+
+For the touched subjects only, the engine reads a \emph{before slice}
+from the current state, applies the batch to the affected buckets, and
+reads an \emph{after slice}. Each slice holds the subjects' types,
+their other triples, and the types of the IRI objects they reference.
+The aggregator summarizes each slice in Spark into class counts,
+property histograms and constraint counts. It subtracts the before
+summary from the driver statistics and adds the after summary. Untouched
+subjects keep their earlier contributions, so the slices and the
+aggregation grow with the number of touched subjects, not with the size
+of the graph. The state rewrite is limited to the affected buckets;
+with 16 buckets, a DBLP update epoch still touches most of them.
+Three cases determine what the update must cover.
+
+\begin{itemize}
+  \item \textbf{Triple deletion.}
+  Removing a value moves the subject from entry \(k\) to entry \(k-1\) (or removes it when \(k=1\))
+  of the \((C,p)\) histogram. If no member is left with the previous
+  maximum, \texttt{max\_count} drops to the next non-empty \(k\). If
+  the subject loses its last value, property support decreases and
+  \texttt{min\_count} becomes 0. No other subject needs to be read.
+
+  \item \textbf{Subject type change.}
+  When a subject gains or loses a class, all of its property and
+  constraint contributions move between classes. Because the slices
+  contain the subject's full set of triples, subtracting the before
+  slice removes them from the old classes and adding the after slice
+  counts them under the new ones, including moves into or out of
+  \texttt{urn:shapestream:Untyped}.
+
+  \item \textbf{Object type change.}
+  When an object gains or loses a type, the value type \(T\) of every
+  triple that points to it changes, even though those triples are
+  unchanged. The reverse index finds the referring subjects, which are
+  added to the touched subjects, so their constraints are recounted
+  with the object's new type.
+\end{itemize}
+
+\subsection{Worked example: a venue acquires a type}
+
+In the team's worked example, \texttt{paper0} is an article with the
+triple \texttt{(paper0, venue, v0)}. At the start of epoch~2,
+\texttt{v0} has no declared type. The epoch contains a single insertion,
+\texttt{(v0, rdf:type, Conference)}.
+
+The venue link itself is unchanged. However, following the incoming
+link from \texttt{v0} identifies \texttt{paper0} as an affected article.
+In the expected output, support for articles with a conference venue
+rises from zero to one. Overall venue support stays at two articles.
+This example gives us a precise test: the engine must update the
+value-type count while preserving the property count.
+
+\section{Team members' contributions}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/cp1_pipeline.png}
+    \caption{CP1 Contributions}
+    \label{fig:cp1_pipeline}
+\end{figure}
+
+
+\begin{itemize}
+  \item \textbf{Member 1 --- George Kiosklis (csd5127)} ---
+    Implemented the Spark Structured Streaming pipeline for file and
+    Kafka sources, including per-subject event ordering, engine selection,
+    and per-epoch statistics and performance logging. Implemented
+    checkpoint coordination across Kafka partitions and buffering of
+    future-epoch events to prevent epochs from being mixed. Added a
+    reference engine and tests covering streaming execution, Kafka
+    partition interleavings, checkpoint barriers, and clean reruns.
+    Main modules: \texttt{streaming\_runner.py},
+    \texttt{reference\_engine.py}, and their associated tests.
+
+  \item \textbf{Member 2 --- Dimitris Makrogiannis (csdp1530)} ---
+    Implemented the distributed graph-state layer using Spark and
+    versioned Parquet storage. Added insertion and deletion handling,
+    resolution of repeated changes using sequence numbers, and
+    identification of directly and indirectly affected subjects through
+    reverse references. Provided before/after graph slices for incremental
+    aggregation. Optimized state access using hash buckets and added
+    checkpointing, obsolete-state cleanup, and active-state size
+    measurement.
+    Main module: \texttt{spark\_state.py}.
+
+  \item \textbf{Member 3 --- Alexandros Manos (csdp1511)} ---
+    Defined shared schemas and module contracts so the streaming,
+    state-management, and aggregation components could work together
+    consistently. Created a worked example with input events,
+    before/after slices, and expected statistics. Implemented exact
+    incremental aggregation for class sizes, property support,
+    cardinality bounds, and value-type constraints, including changes
+    involving untyped entities and object types. Added aggregation
+    checks and coordinated integration through pull-request merges.
+    Main modules: \texttt{contracts.py}, \texttt{exact\_agg.py},
+    and \texttt{examples\_contract/}.
+
+  \item \textbf{Member 4 --- Anastasis Lolas (csdp1503)} ---
+    Implemented the exact engine that connects distributed state updates
+    with incremental aggregation through the shared engine interface.
+    Added protection against repeated batch processing and blocked
+    further operations after a failed update to prevent inconsistent
+    state and statistics from being used. Integrated cleanup after
+    aggregation so previous state remains available while before/after
+    slices are evaluated. Combined stored-state and aggregation-summary
+    sizes into the engine's state-size metric.
+    Main module: \texttt{exact\_engine.py}.
+
+  \item \textbf{Member 5 --- Christa Maria Rauschenbach (csdp1513)} ---
+    Developed integration tests for deletion and type-change hard cases,
+    together with comparisons against gold statistics for the toy dataset
+    and optional DBLP checks. Implemented repeated batch re-extraction
+    benchmarking and evaluation automation for configuration-specific
+    prediction outputs. Added experiment metadata recording and plotting
+    code for F1, accuracy versus state size, latency, and error growth
+    with cumulative deletions. Added tests for experiment configuration
+    handling and plot-data aggregation.
+    Main modules: \texttt{test\_hard\_cases.py},
+    \texttt{benchmark\_batch.py}, \texttt{run\_experiments.py},
+    \texttt{plots.py}, and their associated tests.
+\end{itemize}
+
+\section{Correctness and performance evaluation}
+
+At the end of each epoch, the reference extractor
+\texttt{gold\_shapes.py} computes statistics from the corresponding
+snapshot. The evaluator compares the streaming output with this
+reference at three minimum support and confidence settings:
+\[
+  (\sigma,\tau) \in \{(1,0),\ (10,0.1),\ (50,0.25)\}.
+\]
+The acceptance targets are \(F_1=1\) for the extracted constraints and
+zero mean absolute percentage error (MAPE) for support at every epoch
+and threshold. Reporting the lowest \(F_1\) and highest MAPE in each
+epoch makes a failure at any tested threshold visible.
+
+The evaluation protocol uses a single \texttt{file}-source run for
+correctness and three unrestricted Kafka replay runs
+(\texttt{-{}-rate 0}) for throughput and latency. All runs use the course container (10 cores, 8\,GB of memory)
+with 4\,GB of Spark driver memory. Performance figures are the mean of
+three runs on the same machine. For each epoch, we compare incremental
+processing time with the time needed to run a fresh batch extraction
+on the corresponding snapshot. Epoch~0 measures the initial load.
+Epochs~1 and~2 show how the two methods behave when only part of the
+graph changes.
+
+\paragraph{Correctness.}
+Table~\ref{tab:accuracy} shows that the engine reaches the acceptance
+targets on both datasets: every constraint that passes a threshold in
+the reference also passes it in the streaming output, with identical
+support, and all classes and cardinality bounds match. The three Kafka
+runs of Table~\ref{tab:results} produce exactly the same statistics as
+the reference at every epoch.
+
+\begin{table}[!htb]
+  \centering
+  \small
+  \caption{Correctness of the exact engine (file source). The constraint
+    counts are the number of \((C,p,T)\) that pass each threshold; the
+    reference and the streaming output contain the same constraints.
+    Minimum $F_1$ and maximum support MAPE are across all three
+    thresholds.}
+  \label{tab:accuracy}
+  \begin{tabular}{lrrrrrrr}
+    \toprule
+    & & \multicolumn{3}{c}{Constraints at \(\sigma=\)} & Min. & Max. & Card. \\
+    \cmidrule(lr){3-5}
+    Dataset & Epoch & 1 & 10 & 50 & \(F_1\) & MAPE & acc. \\
+    \midrule
+    Toy      & 0 &  55 &  53 &  42 & 1.0 & 0.0 & 1.0 \\
+    Toy      & 1 &  61 &  53 &  42 & 1.0 & 0.0 & 1.0 \\
+    Toy      & 2 &  63 &  54 &  44 & 1.0 & 0.0 & 1.0 \\
+    DBLP 1\% & 0 & 426 & 206 & 175 & 1.0 & 0.0 & 1.0 \\
+    DBLP 1\% & 1 & 451 & 207 & 176 & 1.0 & 0.0 & 1.0 \\
+    DBLP 1\% & 2 & 450 & 207 & 176 & 1.0 & 0.0 & 1.0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Performance.}
+Table~\ref{tab:results} compares the incremental engine on Kafka with
+a full batch extraction on DBLP. The three runs are consistent, with a
+standard deviation of at most 1.2\,s. The latency covers only the
+engine: replaying the events into Kafka happens beforehand and takes
+about 120\,s for epoch~0, limited by the Python producer.
+
+\begin{table}[!htb]
+  \centering
+  \small
+  \caption{Performance on DBLP (1\% subject sample). Incremental
+    latency and rate are means (\(\pm\) standard deviation) of three
+    Kafka runs; batch times are means of three batch extractions of
+    the corresponding snapshot. State is the size of the active Parquet
+    buckets plus the driver statistics.}
+  \label{tab:results}
+  \begin{tabular}{rrrrrrr}
+    \toprule
+    & & \multicolumn{3}{c}{Time (s)} & Rate & State \\
+    \cmidrule(lr){3-5}
+    Epoch & Events & Incremental & Batch & Ratio & (events/s) & (MB) \\
+    \midrule
+    0 & 2,959,776 & \(27.81 \pm 1.22\) & 6.84 & 4.1\(\times\) & 106,574 &  52.9 \\
+    1 &    66,878 & \(15.40 \pm 0.36\) & 5.04 & 3.1\(\times\) &   4,344 & 106.7 \\
+    2 &    35,774 & \(14.22 \pm 0.50\) & 4.97 & 2.9\(\times\) &   2,518 & 106.8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+On this sample, the incremental engine is about three times slower than
+recomputing the statistics from scratch on the update epochs. The
+batch extraction reads one prepared snapshot of about three million
+triples and runs a few aggregations, which fits in memory. The
+incremental engine pays a fixed cost per batch: parsing the events,
+several Spark jobs, and rewriting the affected state buckets. With 16
+buckets, an update epoch touches most of them and rewrites about
+100\,MB of state. Batch cost grows with the size of the graph, whereas
+the slices and aggregation grow with the number of touched subjects,
+so we expect the comparison to turn around on a larger graph; we have
+not yet measured this. The state size doubles after epoch~0 even though
+an update epoch changes at most 2.3\% of the triples. The jump is the
+same in all runs and is therefore unlikely to reflect the amount of
+data; we suspect the on-disk layout of the rewritten buckets and are
+investigating it.
+
+\subsection{Evaluation plots}
+
+Figure~\ref{fig:cp1-performance} summarizes the same runs as
+Tables~\ref{tab:accuracy} and~\ref{tab:results}. Panel~(a) shows the
+time per epoch of the incremental engine and of a batch extraction.
+Panel~(b) places the exact engine on the accuracy--state plane at
+\((\sigma,\tau)=(10,0.1)\): its support error is zero at every epoch.
+The A1 sketch configurations will add points to this plane, trading
+support error for a smaller state.
+
+\begin{figure}[!htb]
+  \centering
+  \plotplaceholder{cp1_performance.pdf}{Incremental vs.\ batch time; support error vs.\ state}
+   \caption{Exact engine on DBLP (1\% subject sample). (a)~Time per
+    epoch, incremental on Kafka (mean \(\pm\) s.d.\ of three runs) and
+    batch (mean, min--max of three). (b)~Support MAPE at \(\sigma=10\), \(\tau=0.1\) against state
+    size, one point per epoch; epochs~1 and~2 overlap.}
+  \label{fig:cp1-performance}
+\end{figure}
+
+\FloatBarrier
+
+\section{Use of AI assistants}
+
+AI assistants were used to support plot creation, documentation,
+research, and evaluation. This assistance included preparing plotting
+code, drafting and refining documentation, exploring relevant technical
+concepts, and helping with evaluation scripts and interpretation of
+results.
+
+\section{Next step for Team A1}
+
+The A1 variant will use HyperLogLog for distinct counts and Count-Min
+sketches for frequency estimates. The exact engine will let us measure
+how much state the sketches save and which constraints change as a
+result of estimation error. Deletions are especially important in this
+comparison because a standard HyperLogLog sketch cannot directly
+remove an entity once it has contributed to the estimate.
+
+\end{document}
