@@ -1,0 +1,12 @@
+python 3.12.3 on Linux-7.0.0-38-generic-x86_64-with-glibc2.39
+[FAIL] pyspark / Spark session: No module named 'pyspark'
+[FAIL] Kafka reachable: kafka:9092: [Errno -2] Name or service not known (start the course docker-compose)
+[FAIL] data/toy: snapshots
+[FAIL] data/toy: stream 'full': run shapestream.make_stream
+[FAIL] data/toy: stream 'masked30'
+[FAIL] data/toy: gold: 0 files
+[FAIL] data/dblp: snapshots
+[FAIL] data/dblp: stream 'full': run shapestream.make_stream
+[FAIL] data/dblp: stream 'masked30'
+[FAIL] data/dblp: gold: 0 files
+SOME CHECKS FAILED

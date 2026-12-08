@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,8 @@ from pathlib import Path
 HLL_VALUES = (10, 12, 14)
 CM_WIDTH_VALUES = (1 << 10, 1 << 12, 1 << 14)
 DATASETS = ("toy", "dblp")
+RUNS_PER_CONFIG = 3
+SPARK_SETTINGS = {"spark.sql.shuffle.partitions": "8"}
 DELETION_STRATEGIES = {
     "s1": "per-epoch HLL merge",
     "s2": "Count-Min over entity hashes",
@@ -36,8 +40,20 @@ def parameter_grid(
 
 def machine_specs() -> dict:
     """Collect machine and Python fields for experiment manifests."""
+    ram_gb = None
+    if hasattr(os, "sysconf"):
+        try:
+            ram_gb = round(
+                os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3,
+                2,
+            )
+        except (OSError, ValueError):
+            pass
     return {
-        "python": sys.version.split()[0],
+        "hostname": platform.node(),
+        "cpu_cores": os.cpu_count(),
+        "ram_gb": ram_gb,
+        "python_version": sys.version.split()[0],
         "platform": platform.platform(),
         "processor": platform.processor() or "unknown",
     }
@@ -131,25 +147,73 @@ def run_evaluation(
             subprocess.run(cmd, check=True, cwd=cwd)
 
 
+def run_engine_command(
+    template: str,
+    *,
+    kit_dir: Path,
+    data_dir: Path,
+    pred_dir: Path,
+    dataset: str,
+    variant: str,
+    strategy: str | None,
+    hll: dict,
+    cm: dict,
+    run: int,
+) -> None:
+    """Run a supplied engine command with experiment-specific placeholders."""
+    command = shlex.split(template)
+    if not command:
+        raise ValueError("--runner-command cannot be empty")
+    values = {
+        "kit_dir": str(kit_dir),
+        "data_dir": str(data_dir),
+        "pred_dir": str(pred_dir),
+        "dataset": dataset,
+        "variant": variant,
+        "strategy": strategy or "exact",
+        "hll_p": str(hll.get("hll_p", "")),
+        "cm_width": str(cm.get("cm_width", "")),
+        "run": str(run),
+        "spark_settings": json.dumps(SPARK_SETTINGS, sort_keys=True),
+    }
+    try:
+        command = [part.format_map(values) for part in command]
+    except KeyError as exc:
+        raise ValueError(f"Unknown --runner-command placeholder: {exc.args[0]}") from exc
+    pred_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(command, check=True, cwd=kit_dir)
+
+
 def main() -> None:
     """Parse experiment settings and execute or preview the configured grid."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--kit-dir", default="kit")
-    ap.add_argument("--datasets", nargs="+", choices=DATASETS, default=["toy"])
+    ap.add_argument("--datasets", nargs="+", choices=DATASETS, default=["dblp"])
     ap.add_argument("--epochs", nargs="+", type=int)
-    ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--runs", type=int, default=RUNS_PER_CONFIG)
     ap.add_argument(
         "--pred-root",
         help="Root containing <dataset>/<variant_config>/run_<n>/epoch<N>.json predictions",
     )
-    ap.add_argument("--results", default="kit/results/results_A.csv")
+    ap.add_argument(
+        "--runner-command",
+        help=(
+            "Optional engine command template; placeholders: {kit_dir}, {data_dir}, "
+            "{pred_dir}, {dataset}, {variant}, {strategy}, {hll_p}, {cm_width}, "
+            "{run}, {spark_settings}. Without it, predictions must already exist."
+        ),
+    )
+    ap.add_argument("--results", default="results/results_A.csv")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
     kit = Path(args.kit_dir).resolve()
     results = Path(args.results)
     if not results.is_absolute():
-        results = kit.parent / results
+        results = kit / results
+
+    if args.runs != RUNS_PER_CONFIG:
+        ap.error(f"--runs must be {RUNS_PER_CONFIG} to match the reporting protocol")
 
     if args.dry_run:
         print(json.dumps({
@@ -166,13 +230,14 @@ def main() -> None:
                 for variant, strategy, hll, cm in parameter_grid()
             ],
             "machine": machine_specs(),
+            "spark_settings": SPARK_SETTINGS,
         }, indent=2))
         return
 
     if not args.pred_root:
-        raise SystemExit("--pred-root is required unless --dry-run is used")
+        ap.error("--pred-root is required")
 
-    pred_root = Path(args.pred_root)
+    pred_root = Path(args.pred_root).resolve()
     for dataset in args.datasets:
         data_dir = kit / "data" / dataset
         for variant, strategy, hll, cm in parameter_grid():
@@ -181,6 +246,19 @@ def main() -> None:
                 pred_dir = prediction_run_dir(
                     pred_root, dataset, variant_name, run
                 )
+                if args.runner_command:
+                    run_engine_command(
+                        args.runner_command,
+                        kit_dir=kit,
+                        data_dir=data_dir,
+                        pred_dir=pred_dir,
+                        dataset=dataset,
+                        variant=variant_name,
+                        strategy=strategy,
+                        hll=hll,
+                        cm=cm,
+                        run=run,
+                    )
                 metadata = {
                     "dataset": dataset,
                     "variant": variant_name,
@@ -189,12 +267,12 @@ def main() -> None:
                     "run": run,
                     "hll_p": hll.get("hll_p"),
                     "cm_width": cm.get("cm_width"),
-                    "spark_shuffle_partitions": 8,
+                    "spark_settings": SPARK_SETTINGS,
                     **machine_specs(),
                 }
                 run_evaluation(
                     str(data_dir), str(pred_dir), str(results),
-                    args.epochs, str(kit), variant_name,
+                    args.epochs, str(kit), f"{variant_name}-run{run}",
                 )
                 append_run_metadata(str(results), metadata)
 
