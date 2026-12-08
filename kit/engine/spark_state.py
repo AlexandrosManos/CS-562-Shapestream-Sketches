@@ -6,7 +6,7 @@ from pyspark.sql.window import Window
 from pyspark.sql import functions as F
 from engine.contracts import TouchedSlice
 from pathlib import Path
-import shutil
+import shutil, os
 import tempfile
 
 class SparkState:
@@ -27,6 +27,9 @@ class SparkState:
 
         self.state_version = 0
         self.num_buckets = num_buckets
+        self._compression = os.environ.get("SHAPESTREAM_GRAPH_COMPRESSION")
+        self._repartition = os.environ.get("SHAPESTREAM_GRAPH_REPARTITION", "0") == "1"
+        self._virtual_reverse = os.environ.get("SHAPESTREAM_GRAPH_VIRTUAL_REVERSE", "0") == "1"
 
         self.bucket_paths = {
             "entity_types": {},
@@ -82,11 +85,10 @@ class SparkState:
 
     @property
     def reverse_refs(self) -> DataFrame:
-        return self._read_buckets(
-            "reverse_refs",
-            self.bucket_paths["reverse_refs"].keys(),
-            self.reverse_refs_schema
-        )
+        if self._virtual_reverse:
+            return self.data_triples.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
+
+        return self._read_buckets("reverse_refs", self.bucket_paths["reverse_refs"].keys(), self.reverse_refs_schema)
 
     def get_active_memberships(self, kind: str, keys_df: DataFrame) -> DataFrame:
         if kind == "class":
@@ -123,7 +125,12 @@ class SparkState:
 
             # i have both direct and indirect changes on the graph after getting the info from the batch
             direct_sub = latest_events.select("s").distinct()
-            reverse_subset = self._read_buckets("reverse_refs", type_s_buckets, self.reverse_refs_schema)
+
+            if self._virtual_reverse and type_s_buckets:
+                reverse_subset = self.reverse_refs
+            else:
+                reverse_subset = self._read_buckets("reverse_refs", type_s_buckets, self.reverse_refs_schema)
+
             indir_sub = reverse_subset.join(type_events, reverse_subset["o"] == type_events["s"], how="inner").select(reverse_subset["s"]).distinct()
             touched = direct_sub.union(indir_sub).distinct()
             touched = touched.localCheckpoint(eager=True) 
@@ -151,17 +158,10 @@ class SparkState:
             triple_add = triple_events.filter(triple_events["op"] == "+").select(F.col("s"), F.col("p"), F.col("o"), F.col("okind"), F.col("dt"), F.col("lang"))
             triple_del = triple_events.filter(triple_events["op"] == "-").select(F.col("s"), F.col("p"), F.col("o"), F.col("okind"), F.col("dt"), F.col("lang"))
 
-            reverse_add = triple_add.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
-            reverse_del = triple_del.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
-            
-            self._update_buckets(
-                "reverse_refs",
-                "o",
-                triple_o_buckets,
-                reverse_add,
-                reverse_del,
-                self.reverse_refs_schema
-            )
+            if not self._virtual_reverse:
+                reverse_add = triple_add.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
+                reverse_del = triple_del.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
+                self._update_buckets("reverse_refs", "o", triple_o_buckets, reverse_add, reverse_del, self.reverse_refs_schema)
 
             self._update_buckets(
                 "data_triples",
@@ -285,7 +285,16 @@ class SparkState:
 
         path = f"{self.state_dir.rstrip('/')}/batch_{self.state_version}/{table}"
 
-        self._with_bucket(updated, key).write.mode("overwrite").partitionBy("bucket").parquet(path)
+        bucketed = self._with_bucket(updated, key)
+
+        if self._repartition:
+            bucketed = bucketed.repartition(self.num_buckets, "bucket")
+
+        writer = bucketed.write.mode("overwrite")
+
+        if self._compression is not None:
+            writer = writer.option("compression", self._compression)
+        writer.partitionBy("bucket").parquet(path)
 
         for bucket_id in affected:
             bucket_path = f"{path}/bucket={bucket_id}"
