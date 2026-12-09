@@ -9,11 +9,14 @@ Run from the kit folder (inside the course container):
 
     python -m engine.streaming_runner --stream data/toy/streams/full --engine reference
     python -m engine.streaming_runner --stream data/dblp/streams/full --engine exact
-    python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096 --deletions cm_hash
+    python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096 --deletions s2
 
-Sketch settings (checkpoint 2 contracts): --deletions is "epoch_merge" (the
-default) or "cm_hash"; "s1" and "s2" are accepted as aliases. --hll-p must be
-10, 12 or 14, --cm-width 1024, 4096 or 16384 and --cm-depth 4, unless
+Sketch settings: --deletions is one of the two deletion strategies of the
+project description, "s1" (per-epoch HLL merge, the default) or "s2" (Count-Min
+over entity hashes), the names run_experiments.py uses; "epoch_merge" and
+"cm_hash" are accepted as aliases. The grid is the one of the project
+description: --hll-p must be 10, 12 or 14, --cm-width 1024, 4096 or 16384 and
+--cm-depth 4, unless
 --allow-off-grid is given. --deletions exact runs the exact engine and ignores
 the sketch settings, which may then be empty, so one command template can run
 the whole grid, baseline included (run_experiments.py --runner-command):
@@ -121,10 +124,11 @@ def make_engine(name: str, spark: SparkSession, **params: Any):
     return getattr(mod, cls_name)(spark, **params)
 
 
-# Checkpoint 2 sketch settings (kit/cp2_contracts, rule 1).
-DELETION_STRATEGIES = ("epoch_merge", "cm_hash")
-DEFAULT_STRATEGY = "epoch_merge"
-STRATEGY_ALIASES = {"s1": "epoch_merge", "s2": "cm_hash"}
+# Checkpoint 2 sketch settings (project description, variant A1).
+# s1 = per-epoch HLL merge, s2 = Count-Min over entity hashes.
+DELETION_STRATEGIES = ("s1", "s2")
+DEFAULT_STRATEGY = "s1"
+STRATEGY_ALIASES = {"epoch_merge": "s1", "cm_hash": "s2"}
 EXACT_STRATEGY = "exact"
 HLL_P_GRID = (10, 12, 14)
 CM_WIDTH_GRID = (1024, 4096, 16384)
@@ -133,7 +137,7 @@ BREAKDOWN_FIELDS = ("graph_bytes", "sketch_bytes", "auxiliary_bytes")
 
 
 def normalize_strategy(name: Optional[str]) -> str:
-    """Deletion strategy name -> 'epoch_merge' or 'cm_hash' (None means the default)."""
+    """Deletion strategy name -> 's1' or 's2' (None means the default, s1)."""
     if name is None or not name.strip():
         return DEFAULT_STRATEGY
     key = name.strip().lower()
@@ -168,7 +172,7 @@ def check_sketch_grid(hll_p: Optional[int], cm_width: Optional[int], cm_depth: O
 
 def config_name(engine: str, hll_p: Optional[int] = None, cm_width: Optional[int] = None,
                 deletions: Optional[str] = None) -> str:
-    """Folder / variant name of one configuration, e.g. 'exact' or 'sketch_p12_w4096_epoch_merge'."""
+    """Folder / variant name of one configuration, e.g. 'exact' or 'sketch_p12_w4096_s1'."""
     if engine != "sketch":
         return engine
     return f"sketch_p{hll_p}_w{cm_width}_{normalize_strategy(deletions)}"
@@ -339,7 +343,7 @@ class StreamingRunner:
         return info
 
     def _state_breakdown(self) -> dict:
-        """graph/sketch/auxiliary bytes, if the engine reports them (CP2 contracts)."""
+        """graph/sketch/auxiliary bytes, if the engine has a state_breakdown() method."""
         method = getattr(self.engine, "state_breakdown", None)
         if not callable(method):
             return {}
@@ -527,7 +531,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap.add_argument("--cm-width", type=optional_int, default=1 << 12, help="sketch engine: Count-Min width")
     ap.add_argument("--cm-depth", type=optional_int, default=4, help="sketch engine: Count-Min depth")
     ap.add_argument("--deletions", default=None,
-                    help="sketch engine: epoch_merge (default) or cm_hash; aliases s1, s2; "
+                    help="sketch engine: s1 = per-epoch HLL merge (default), s2 = Count-Min over "
+                         "entity hashes; aliases epoch_merge, cm_hash; "
                          "'exact' runs the exact engine")
     ap.add_argument("--allow-off-grid", action="store_true",
                     help="accept sketch settings outside the project grid (test runs only)")

@@ -188,8 +188,8 @@ class StreamingRunnerTests(unittest.TestCase):
 
     def test_helpers(self):
         self.assertEqual(config_name("exact"), "exact")
-        self.assertEqual(config_name("sketch", 12, 4096), "sketch_p12_w4096_epoch_merge")
-        self.assertEqual(config_name("sketch", 10, 1024, "cm_hash"), "sketch_p10_w1024_cm_hash")
+        self.assertEqual(config_name("sketch", 12, 4096), "sketch_p12_w4096_s1")
+        self.assertEqual(config_name("sketch", 10, 1024, "s2"), "sketch_p10_w1024_s2")
         self.assertEqual(dataset_name("data/toy/streams/full"), "toy")
         self.assertEqual(dataset_name("data/dblp/streams/full/"), "dblp")
         self.assertIsInstance(make_engine("reference", self.spark, state_dir="x"), ReferenceEngine)

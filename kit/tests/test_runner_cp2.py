@@ -93,19 +93,19 @@ class RunnerCp2Tests(unittest.TestCase):
 
     # Strategy names and the grid
     def test_strategy_names_and_aliases(self):
-        self.assertEqual(normalize_strategy(None), "epoch_merge")
-        self.assertEqual(normalize_strategy(""), "epoch_merge")
-        self.assertEqual(normalize_strategy("epoch_merge"), "epoch_merge")
-        self.assertEqual(normalize_strategy("cm_hash"), "cm_hash")
-        self.assertEqual(normalize_strategy("s1"), "epoch_merge")
-        self.assertEqual(normalize_strategy(" S2 "), "cm_hash")
+        self.assertEqual(normalize_strategy(None), "s1")
+        self.assertEqual(normalize_strategy(""), "s1")
+        self.assertEqual(normalize_strategy("s1"), "s1")
+        self.assertEqual(normalize_strategy(" S2 "), "s2")
+        self.assertEqual(normalize_strategy("epoch_merge"), "s1")
+        self.assertEqual(normalize_strategy("cm_hash"), "s2")
         with self.assertRaises(ValueError):
             normalize_strategy("hll_merge")
 
     def test_config_name_always_holds_the_strategy(self):
-        self.assertEqual(config_name("sketch", 12, 4096), "sketch_p12_w4096_epoch_merge")
-        self.assertEqual(config_name("sketch", 10, 1024, "s2"), "sketch_p10_w1024_cm_hash")
-        self.assertEqual(config_name("exact", 12, 4096, "cm_hash"), "exact")
+        self.assertEqual(config_name("sketch", 12, 4096), "sketch_p12_w4096_s1")
+        self.assertEqual(config_name("sketch", 10, 1024, "cm_hash"), "sketch_p10_w1024_s2")
+        self.assertEqual(config_name("exact", 12, 4096, "s2"), "exact")
 
     def test_grid_check(self):
         for p in (10, 12, 14):
@@ -120,8 +120,8 @@ class RunnerCp2Tests(unittest.TestCase):
         self._run(out, "--engine", "sketch", "--hll-p", "14", "--cm-width", "16384", "--deletions", "s2")
         [params] = FakeSketchEngine.built
         self.assertEqual({k: params[k] for k in ("hll_p", "cm_width", "cm_depth", "deletions")},
-                         {"hll_p": 14, "cm_width": 16384, "cm_depth": 4, "deletions": "cm_hash"})
-        self.assertEqual(read_stats(str(out / "epoch0.json"))[0]["variant"], "sketch_p14_w16384_cm_hash")
+                         {"hll_p": 14, "cm_width": 16384, "cm_depth": 4, "deletions": "s2"})
+        self.assertEqual(read_stats(str(out / "epoch0.json"))[0]["variant"], "sketch_p14_w16384_s2")
         self.assert_expected_stats(out)
 
     def test_unknown_strategy_and_off_grid_values_stop_the_run(self):
@@ -156,7 +156,7 @@ class RunnerCp2Tests(unittest.TestCase):
         self._run(out, *self._grid_args("s1", "12", "4096"))
         self.assertEqual(FakeExactEngine.built, [])
         [params] = FakeSketchEngine.built
-        self.assertEqual((params["hll_p"], params["cm_width"], params["deletions"]), (12, 4096, "epoch_merge"))
+        self.assertEqual((params["hll_p"], params["cm_width"], params["deletions"]), (12, 4096, "s1"))
 
     def test_sketch_engine_needs_its_settings(self):
         with self.assertRaises(SystemExit):
@@ -176,7 +176,7 @@ class RunnerCp2Tests(unittest.TestCase):
         config = info["config"]
         self.assertEqual((config["engine"], config["dataset"], config["source"]), ("sketch", "mock", "file"))
         self.assertEqual(config["sketch"], {"hll_p": 10, "cm_width": 1024, "cm_depth": 4,
-                                            "deletions": "cm_hash", "allow_off_grid": False})
+                                            "deletions": "s2", "allow_off_grid": False})
         self.assertEqual(config["env"].get("SHAPESTREAM_GRAPH_COMPRESSION"), "zstd")
         for field in ("version", "master", "shuffle_partitions"):
             self.assertIsNotNone(config["spark"][field], field)
