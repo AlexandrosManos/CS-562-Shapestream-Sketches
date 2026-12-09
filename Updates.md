@@ -22,7 +22,6 @@ The streaming runner can now select `SketchEngine` with `--engine sketch`. It de
 | [`kit/engine/contracts.py`](kit/engine/contracts.py), [`kit/engine/streaming_runner.py`](kit/engine/streaming_runner.py) | Defined strategy names and the default, included the strategy in output paths, and exported the state breakdown. |
 | [`kit/engine/try_hll.py`](kit/engine/try_hll.py) | Moved the standalone HLL demo with the engine modules. |
 | [`kit/tests/test_streaming_runner.py`](kit/tests/test_streaming_runner.py), [`tests/skectch-tests/test_hll_sketches.py`](tests/skectch-tests/test_hll_sketches.py) | Added file-runner integration coverage and a forced Count-Min collision test. Updated imports and strategy naming expectations. |
-| [`tasks/MEMBER_4_CHECKPOINT_2.md`](tasks/MEMBER_4_CHECKPOINT_2.md), [`tasks/Task_1_Review.md`](tasks/Task_1_Review.md), [`tasks/Task_2_Review.md`](tasks/Task_2_Review.md), [`tasks/Task_3_Review.md`](tasks/Task_3_Review.md), [`tasks/Task_4.md`](tasks/Task_4.md) | Marked Task 4 complete and updated links and integration notes. |
 | `Updates.md` | Added this integration summary. |
 
 ## Verification
