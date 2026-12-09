@@ -9,12 +9,30 @@ Run from the kit folder (inside the course container):
 
     python -m engine.streaming_runner --stream data/toy/streams/full --engine reference
     python -m engine.streaming_runner --stream data/dblp/streams/full --engine exact
-    python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096
+    python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096 --deletions s2
+
+Sketch settings: --deletions is one of the two deletion strategies of the
+project description, "s1" (per-epoch HLL merge, the default) or "s2" (Count-Min
+over entity hashes), the names run_experiments.py uses; "epoch_merge" and
+"cm_hash" are accepted as aliases. The grid is the one of the project
+description: --hll-p must be 10, 12 or 14, --cm-width 1024, 4096 or 16384 and
+--cm-depth 4, unless
+--allow-off-grid is given. --deletions exact runs the exact engine and ignores
+the sketch settings, which may then be empty, so one command template can run
+the whole grid, baseline included (run_experiments.py --runner-command):
+
+    --engine sketch --hll-p {hll_p} --cm-width {cm_width} --deletions {strategy}
+    baseline row: --hll-p '' --cm-width '' --deletions exact  -> exact engine
 
 Output goes to runs/A1/<dataset>/<config>/ unless --out is given, with
-<config> = "exact", "reference" or "sketch_p<P>_w<W>[_<deletions>]", so every
+<config> = "exact", "reference" or "sketch_p<P>_w<W>_<strategy>", so every
 grid point has its own folder. The same string is written as meta.variant, so
 the rows that evaluate.py appends to results_A.csv can be told apart.
+
+run_info.json holds one entry per epoch ("0", "1", ...) and, for runs started
+from the command line, a "config" entry with the settings of the run: engine,
+sketch settings, source, Spark settings, CPU cores and every SHAPESTREAM_*
+environment variable (the graph-state options of spark_state.py).
 
 Engine contract: an engine class is built as
 `EngineClass(spark, **params)`, where params always holds `state_dir` and, for
@@ -39,13 +57,19 @@ shapestream.replay_to_kafka. One micro-batch can hold the end of epoch k, the
 partitions do not advance together. So the runner feeds only the rows of the
 open epoch k, stages rows of later epochs in <out>/_pending/, and closes epoch
 k once its marker has arrived on every partition of the topic. Then it feeds
-the staged rows of k+1 before any newer ones. The topic keeps old replays, so
-use a fresh topic for every run:
+the staged rows of k+1 before any newer ones.
 
-    python -m shapestream.replay_to_kafka --stream data/toy/streams/full --topic kg-toy-run1 --rate 0
-    python -m engine.streaming_runner --source kafka --topic kg-toy-run1 --stream data/toy/streams/full --engine reference
+A topic must hold exactly one replay of the stream, but reading it does not
+remove anything, so many runs can share one replay: every run starts a fresh
+streaming checkpoint and reads the topic from the start. With --replay the
+runner replays --stream into --topic itself when the topic is empty or does
+not exist, and reuses it when it already holds exactly one full replay
+(events + one checkpoint marker per epoch and partition); any other message
+count stops the run. The replay time is not part of the epoch latency.
 
-With Kafka, --stream only gives the number of epochs and the dataset name, and
+    python -m engine.streaming_runner --source kafka --replay --topic toy-replay --stream data/toy/streams/full --engine exact
+
+With Kafka, --stream gives the number of epochs and the dataset name, and
 the latency of epoch k runs from the first micro-batch that carries epoch k (or
 from the close of epoch k-1, if that is later) until epoch<k>.json is written.
 """
@@ -57,6 +81,7 @@ import importlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from collections import defaultdict
@@ -97,13 +122,57 @@ def make_engine(name: str, spark: SparkSession, **params: Any):
     return getattr(mod, cls_name)(spark, **params)
 
 
+# Checkpoint 2 sketch settings (project description, variant A1).
+# s1 = per-epoch HLL merge, s2 = Count-Min over entity hashes.
+DELETION_STRATEGIES = ("s1", "s2")
+DEFAULT_STRATEGY = "s1"
+STRATEGY_ALIASES = {"epoch_merge": "s1", "cm_hash": "s2"}
+EXACT_STRATEGY = "exact"
+HLL_P_GRID = (10, 12, 14)
+CM_WIDTH_GRID = (1024, 4096, 16384)
+CM_DEPTH_GRID = (4,)
+
+
+def normalize_strategy(name: Optional[str]) -> str:
+    """Deletion strategy name -> 's1' or 's2' (None means the default, s1)."""
+    if name is None or not name.strip():
+        return DEFAULT_STRATEGY
+    key = name.strip().lower()
+    key = STRATEGY_ALIASES.get(key, key)
+    if key not in DELETION_STRATEGIES:
+        raise ValueError(f"unknown deletion strategy {name!r}; use one of "
+                         f"{', '.join(DELETION_STRATEGIES)} (aliases: {', '.join(STRATEGY_ALIASES)})")
+    return key
+
+
+def optional_int(text: str) -> Optional[int]:
+    """argparse type: an integer, or an empty string for 'no value' (filled-in grid templates)."""
+    text = text.strip()
+    return int(text) if text else None
+
+
+def resolve_engine(engine: str, deletions: Optional[str]) -> str:
+    """--engine sketch --deletions exact is the exact baseline row of the grid."""
+    if engine == "sketch" and deletions is not None and deletions.strip().lower() == EXACT_STRATEGY:
+        return "exact"
+    return engine
+
+
+def check_sketch_grid(hll_p: Optional[int], cm_width: Optional[int], cm_depth: Optional[int]) -> None:
+    """Reject sketch settings outside the grid of the project description."""
+    for flag, value, grid in (("--hll-p", hll_p, HLL_P_GRID), ("--cm-width", cm_width, CM_WIDTH_GRID),
+                              ("--cm-depth", cm_depth, CM_DEPTH_GRID)):
+        if value not in grid:
+            raise ValueError(f"{flag} {value} is not in the grid {list(grid)} "
+                             "(use --allow-off-grid for a test run)")
+
+
 def config_name(engine: str, hll_p: Optional[int] = None, cm_width: Optional[int] = None,
                 deletions: Optional[str] = None) -> str:
-    """Folder / variant name of one configuration, e.g. 'exact' or 'sketch_p12_w4096'."""
+    """Folder / variant name of one configuration, e.g. 'exact' or 'sketch_p12_w4096_s1'."""
     if engine != "sketch":
         return engine
-    name = f"sketch_p{hll_p}_w{cm_width}"
-    return f"{name}_{deletions}" if deletions else name
+    return f"sketch_p{hll_p}_w{cm_width}_{normalize_strategy(deletions)}"
 
 
 def epoch_dirs(stream_dir: str) -> list[tuple[int, str]]:
@@ -131,6 +200,66 @@ def fresh_state_dir(out_dir: str) -> str:
     return state_dir
 
 
+def stream_size(stream_dir: str) -> tuple[int, int]:
+    """(events, epochs) of a stream folder: from manifest.json, or by counting lines."""
+    manifest = os.path.join(stream_dir, "manifest.json")
+    if os.path.exists(manifest):
+        with open(manifest, encoding="utf-8") as f:
+            epochs = json.load(f)["epochs"]
+        return sum(int(e["events"]) for e in epochs), len(epochs)
+    dirs = epoch_dirs(stream_dir)
+    events = 0
+    for _, path in dirs:
+        for part in glob.glob(os.path.join(path, "part-*")):
+            with open(part, encoding="utf-8") as f:
+                events += sum(1 for line in f if line.strip())
+    return events, len(dirs)
+
+
+def topic_message_count(bootstrap: str, topic: str) -> Optional[tuple[int, int]]:
+    """(messages, partitions) of a topic, or None if the topic does not exist."""
+    from kafka import KafkaAdminClient, KafkaConsumer, TopicPartition
+
+    admin = KafkaAdminClient(bootstrap_servers=bootstrap)
+    try:
+        if topic not in admin.list_topics():
+            return None
+    finally:
+        admin.close()
+    consumer = KafkaConsumer(bootstrap_servers=bootstrap)
+    try:
+        parts = [TopicPartition(topic, p) for p in sorted(consumer.partitions_for_topic(topic) or ())]
+        ends, begins = consumer.end_offsets(parts), consumer.beginning_offsets(parts)
+    finally:
+        consumer.close()
+    return sum(ends[p] - begins[p] for p in parts), len(parts)
+
+
+def ensure_replayed(stream_dir: str, bootstrap: str, topic: str) -> str:
+    """Make sure the topic holds exactly one replay of the stream.
+
+    Replays the stream (replay_to_kafka --rate 0) when the topic is empty or
+    missing and returns "replayed"; returns "reused" when the topic already
+    holds one full replay; raises RuntimeError for any other message count.
+    """
+    events, epochs = stream_size(stream_dir)
+    found = topic_message_count(bootstrap, topic)
+    status = "reused"
+    if found is None or found[0] == 0:
+        subprocess.run([sys.executable, "-m", "shapestream.replay_to_kafka", "--stream", stream_dir,
+                        "--topic", topic, "--bootstrap", bootstrap, "--rate", "0"],
+                       cwd=KIT_DIR, check=True)
+        found = topic_message_count(bootstrap, topic)
+        status = "replayed"
+    messages, partitions = found if found else (0, 0)
+    expected = events + epochs * partitions
+    if messages != expected:
+        raise RuntimeError(f"topic {topic!r} holds {messages} messages, but one replay of {stream_dir} "
+                           f"is {expected} ({events} events + {epochs} epochs x {partitions} partitions); "
+                           "use a fresh topic")
+    return status
+
+
 def kafka_partitions(bootstrap: str, topic: str) -> set[int]:
     """Partition ids of a topic. The replayer sends a marker to each of them."""
     from kafka import KafkaConsumer
@@ -149,7 +278,8 @@ class StreamingRunner:
     """Feeds one engine epoch by epoch and writes the statistics and run info."""
 
     def __init__(self, spark: SparkSession, engine, out_dir: str, meta: dict,
-                 order_by_seq: bool = True, max_files_per_trigger: Optional[int] = None) -> None:
+                 order_by_seq: bool = True, max_files_per_trigger: Optional[int] = None,
+                 run_config: Optional[dict] = None) -> None:
         self.spark = spark
         self.engine = engine
         self.out_dir = out_dir
@@ -157,7 +287,7 @@ class StreamingRunner:
         self.order_by_seq = order_by_seq
         self.max_files_per_trigger = max_files_per_trigger
         self.next_batch_id = 0
-        self.run_info: dict[str, dict] = {}
+        self.run_info: dict[str, dict] = {"config": dict(run_config)} if run_config else {}
         os.makedirs(out_dir, exist_ok=True)
         # Fresh streaming checkpoints on every run: with an old checkpoint the
         # file source thinks the files were already processed and reads nothing.
@@ -347,16 +477,53 @@ class StreamingRunner:
         return os.path.join(self.pending_root, f"epoch{epoch}")
 
 
+def describe_run(a: argparse.Namespace, dataset: str, spark: SparkSession) -> dict:
+    """The settings of one command-line run, stored as run_info.json["config"]."""
+    conf = spark.sparkContext.getConf()
+    config: dict[str, Any] = {
+        "engine": a.engine,
+        "dataset": dataset,
+        "source": a.source,
+        "stream": a.stream,
+        "order_by_seq": not a.no_seq_order,
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "cpu_cores": os.cpu_count(),
+        "spark": {
+            "version": spark.version,
+            "master": conf.get("spark.master"),
+            "driver_memory": conf.get("spark.driver.memory"),
+            "shuffle_partitions": spark.conf.get("spark.sql.shuffle.partitions"),
+        },
+        "env": {k: v for k, v in sorted(os.environ.items()) if k.startswith("SHAPESTREAM_")},
+    }
+    if a.engine == "sketch":
+        config["sketch"] = {"hll_p": a.hll_p, "cm_width": a.cm_width, "cm_depth": a.cm_depth,
+                            "deletions": a.deletions, "allow_off_grid": a.allow_off_grid}
+    if a.source == "kafka":
+        config["kafka"] = {"topic": a.topic, "partitions": a.partitions,
+                           "starting_offsets": a.starting_offsets,
+                           "max_offsets_per_trigger": a.max_offsets_per_trigger,
+                           "replay": getattr(a, "replay_status", None)}
+    else:
+        config["max_files_per_trigger"] = a.max_files_per_trigger
+    return config
+
+
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--source", choices=["file", "kafka"], default="file")
     ap.add_argument("--stream", help="e.g. data/toy/streams/full (required for the file source)")
     ap.add_argument("--dataset", help="dataset name in meta (default: taken from --stream)")
     ap.add_argument("--engine", choices=sorted(ENGINES), default="exact")
-    ap.add_argument("--hll-p", type=int, default=12, help="sketch engine: HLL precision")
-    ap.add_argument("--cm-width", type=int, default=1 << 12, help="sketch engine: Count-Min width")
-    ap.add_argument("--cm-depth", type=int, default=4, help="sketch engine: Count-Min depth")
-    ap.add_argument("--deletions", default=None, help="sketch engine: deletion strategy name")
+    ap.add_argument("--hll-p", type=optional_int, default=12, help="sketch engine: HLL precision")
+    ap.add_argument("--cm-width", type=optional_int, default=1 << 12, help="sketch engine: Count-Min width")
+    ap.add_argument("--cm-depth", type=optional_int, default=4, help="sketch engine: Count-Min depth")
+    ap.add_argument("--deletions", default=None,
+                    help="sketch engine: s1 = per-epoch HLL merge (default), s2 = Count-Min over "
+                         "entity hashes; aliases epoch_merge, cm_hash; "
+                         "'exact' runs the exact engine")
+    ap.add_argument("--allow-off-grid", action="store_true",
+                    help="accept sketch settings outside the project grid (test runs only)")
     ap.add_argument("--out", help="output folder (default: runs/A1/<dataset>/<config>)")
     ap.add_argument("--variant", help="meta.variant (default: the config name)")
     ap.add_argument("--max-files-per-trigger", type=int, default=None)
@@ -372,6 +539,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     kafka.add_argument("--starting-offsets", default="earliest")
     kafka.add_argument("--max-offsets-per-trigger", type=int, default=None)
     kafka.add_argument("--timeout", type=float, default=None, help="give up after this many seconds")
+    kafka.add_argument("--replay", action="store_true",
+                       help="replay --stream into --topic first if the topic is empty; reuse it if it "
+                            "already holds exactly one full replay")
     return ap.parse_args(argv)
 
 
@@ -382,9 +552,29 @@ def main(argv: Optional[list[str]] = None) -> None:
     num_epochs = a.num_epochs or (len(epoch_dirs(a.stream)) if a.stream else None)
     if a.source == "kafka" and not num_epochs:
         raise SystemExit("--source kafka needs --stream or --num-epochs")
+    a.replay_status = None
+    if a.replay:
+        if a.source != "kafka" or not a.stream:
+            raise SystemExit("--replay needs --source kafka and --stream")
+        try:
+            a.replay_status = ensure_replayed(a.stream, a.bootstrap, a.topic)
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from e
     dataset = a.dataset or (dataset_name(a.stream) if a.stream else None)
     if not dataset:
         raise SystemExit("give --dataset when there is no --stream")
+    a.engine = resolve_engine(a.engine, a.deletions)
+    if a.engine == "sketch":
+        missing = [flag for flag, value in (("--hll-p", a.hll_p), ("--cm-width", a.cm_width),
+                                            ("--cm-depth", a.cm_depth)) if value is None]
+        if missing:
+            raise SystemExit(f"the sketch engine needs a value for {', '.join(missing)}")
+        try:
+            a.deletions = normalize_strategy(a.deletions)
+            if not a.allow_off_grid:
+                check_sketch_grid(a.hll_p, a.cm_width, a.cm_depth)
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
     config = config_name(a.engine, a.hll_p, a.cm_width, a.deletions)
     out_dir = a.out or os.path.join("runs", TEAM, dataset, config)
 
@@ -397,7 +587,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     runner = StreamingRunner(spark, engine, out_dir,
                              {"team": TEAM, "variant": a.variant or config, "dataset": dataset},
                              order_by_seq=not a.no_seq_order,
-                             max_files_per_trigger=a.max_files_per_trigger)
+                             max_files_per_trigger=a.max_files_per_trigger,
+                             run_config=describe_run(a, dataset, spark))
     if a.source == "file":
         runner.run_files(a.stream)
     else:

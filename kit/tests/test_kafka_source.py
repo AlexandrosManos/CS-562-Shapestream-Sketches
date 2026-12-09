@@ -28,9 +28,12 @@ if str(KIT_DIR) not in sys.path:
 
 from pyspark.sql import types as T  # noqa: E402
 
+from unittest import mock  # noqa: E402
+
+import engine.streaming_runner as runner_module  # noqa: E402
 import tests.test_streaming_runner as base  # noqa: E402
 from engine.reference_engine import ReferenceEngine  # noqa: E402
-from engine.streaming_runner import StreamingRunner  # noqa: E402
+from engine.streaming_runner import StreamingRunner, ensure_replayed, stream_size  # noqa: E402
 from shapestream.common import read_stats  # noqa: E402
 from shapestream.spark_io import EVENT_SCHEMA, get_spark  # noqa: E402
 
@@ -166,6 +169,49 @@ class KafkaSplitTests(unittest.TestCase):
             self._send(runner, [[late_event]])
 
 
+class ReplayCheckTests(unittest.TestCase):
+    """--replay logic with Kafka mocked out: replay once, reuse a full topic, refuse anything else."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="replay_check_"))
+        cls.stream = base.write_mock_stream(cls.tmp / "stream")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_stream_size(self):
+        self.assertEqual(stream_size(str(self.stream)), (12, 3))
+        if base.TOY_STREAM.exists():
+            self.assertEqual(stream_size(str(base.TOY_STREAM)), (8158, 3))
+
+    def _ensure(self, counts):
+        """Run ensure_replayed with topic_message_count answering `counts` in turn."""
+        with mock.patch.object(runner_module, "topic_message_count", side_effect=counts), \
+                mock.patch.object(runner_module.subprocess, "run") as replay:
+            status = ensure_replayed(str(self.stream), "kafka:9092", "t")
+        return status, replay
+
+    def test_missing_or_empty_topic_is_replayed(self):
+        for before in (None, (0, 3)):
+            with self.subTest(before=before):
+                status, replay = self._ensure([before, (12 + 3 * 3, 3)])
+                self.assertEqual(status, "replayed")
+                replay.assert_called_once()
+                self.assertIn("shapestream.replay_to_kafka", replay.call_args.args[0])
+
+    def test_topic_with_one_full_replay_is_reused(self):
+        status, replay = self._ensure([(12 + 3 * 3, 3)])
+        self.assertEqual(status, "reused")
+        replay.assert_not_called()
+
+    def test_partial_or_double_replay_is_refused(self):
+        for messages in (5, 2 * (12 + 3 * 3)):
+            with self.subTest(messages=messages), self.assertRaises(RuntimeError):
+                self._ensure([(messages, 3)])
+
+
 def _kafka_reachable() -> bool:
     try:
         from kafka import KafkaAdminClient
@@ -198,6 +244,40 @@ class RealKafkaTests(unittest.TestCase):
                 self.assertEqual((gc, gp, gk), (pc, pp, pk), f"epoch {k}")
         finally:
             shutil.rmtree(out, ignore_errors=True)
+            admin = KafkaAdminClient(bootstrap_servers=BOOTSTRAP)
+            try:
+                admin.delete_topics([topic])
+            except Exception:
+                pass
+            admin.close()
+
+    def test_runs_share_one_replay(self):
+        """--replay: the first run replays the stream, the second reuses it; both match the gold.
+        One extra message in the topic makes the next run stop."""
+        from kafka import KafkaAdminClient, KafkaProducer
+
+        topic = f"test-shared-{uuid.uuid4().hex[:8]}"
+        tmp = Path(tempfile.mkdtemp(prefix="kafka_shared_"))
+        args = ["--source", "kafka", "--replay", "--topic", topic, "--bootstrap", BOOTSTRAP,
+                "--stream", str(base.TOY_STREAM), "--engine", "reference", "--timeout", "300"]
+        try:
+            for run, expected in ((1, "replayed"), (2, "reused")):
+                out = tmp / f"run{run}"
+                runner_module.main([*args, "--out", str(out)])
+                info = json.loads((out / "run_info.json").read_text())
+                self.assertEqual(info["config"]["kafka"]["replay"], expected)
+                self.assertEqual([info[str(k)]["events"] for k in range(3)], [6972, 589, 597])
+                for k in range(3):
+                    self.assertEqual(read_stats(str(base.TOY_GOLD / f"epoch{k}.json"))[1:],
+                                     read_stats(str(out / f"epoch{k}.json"))[1:], f"run {run}, epoch {k}")
+            producer = KafkaProducer(bootstrap_servers=BOOTSTRAP)
+            producer.send(topic, b'{"op": "checkpoint", "epoch": 0}')
+            producer.flush()
+            producer.close()
+            with self.assertRaises(SystemExit):
+                runner_module.main([*args, "--out", str(tmp / "run3")])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
             admin = KafkaAdminClient(bootstrap_servers=BOOTSTRAP)
             try:
                 admin.delete_topics([topic])
