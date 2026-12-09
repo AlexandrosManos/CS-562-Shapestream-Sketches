@@ -12,7 +12,7 @@ Run from the kit folder (inside the course container):
     python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096
 
 Output goes to runs/A1/<dataset>/<config>/ unless --out is given, with
-<config> = "exact", "reference" or "sketch_p<P>_w<W>[_<deletions>]", so every
+<config> = "exact", "reference" or "sketch_p<P>_w<W>_<deletions>", so every
 grid point has its own folder. The same string is written as meta.variant, so
 the rows that evaluate.py appends to results_A.csv can be told apart.
 
@@ -69,6 +69,7 @@ if KIT_DIR not in sys.path:
 from pyspark.sql import DataFrame, SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
 
+from engine.contracts import DEFAULT_DELETIONS, DELETION_STRATEGIES  # noqa: E402
 from shapestream.common import write_stats  # noqa: E402
 from shapestream.spark_io import EVENT_SCHEMA, get_spark  # noqa: E402
 
@@ -99,11 +100,11 @@ def make_engine(name: str, spark: SparkSession, **params: Any):
 
 def config_name(engine: str, hll_p: Optional[int] = None, cm_width: Optional[int] = None,
                 deletions: Optional[str] = None) -> str:
-    """Folder / variant name of one configuration, e.g. 'exact' or 'sketch_p12_w4096'."""
+    """Folder and variant name of one configuration."""
     if engine != "sketch":
         return engine
-    name = f"sketch_p{hll_p}_w{cm_width}"
-    return f"{name}_{deletions}" if deletions else name
+    strategy = DEFAULT_DELETIONS if deletions is None else deletions
+    return f"sketch_p{hll_p}_w{cm_width}_{strategy}"
 
 
 def epoch_dirs(stream_dir: str) -> list[tuple[int, str]]:
@@ -195,12 +196,15 @@ class StreamingRunner:
         write_stats(os.path.join(self.out_dir, f"epoch{epoch}.json"),
                     {**self.meta, "epoch": epoch}, classes, properties, constraints)
         latency = time.perf_counter() - t0
-        state_mb = self.engine.state_mb()
+        state_breakdown = getattr(self.engine, "state_breakdown", None)
+        sizes = state_breakdown() if callable(state_breakdown) else {}
+        state_mb = sum(sizes.values()) / (1024 ** 2) if sizes else self.engine.state_mb()
         info = {
             "latency_s": round(latency, 3),
             "events_per_s": round(n_events / latency) if latency > 0 else None,
             "state_mb": None if state_mb is None else round(float(state_mb), 3),
             "events": n_events,
+            **sizes,
         }
         self.run_info[str(epoch)] = info
         self._write_run_info()
@@ -356,7 +360,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap.add_argument("--hll-p", type=int, default=12, help="sketch engine: HLL precision")
     ap.add_argument("--cm-width", type=int, default=1 << 12, help="sketch engine: Count-Min width")
     ap.add_argument("--cm-depth", type=int, default=4, help="sketch engine: Count-Min depth")
-    ap.add_argument("--deletions", default=None, help="sketch engine: deletion strategy name")
+    ap.add_argument("--deletions", choices=DELETION_STRATEGIES, default=DEFAULT_DELETIONS,
+                    help="sketch engine: deletion strategy (default: epoch_merge)")
     ap.add_argument("--out", help="output folder (default: runs/A1/<dataset>/<config>)")
     ap.add_argument("--variant", help="meta.variant (default: the config name)")
     ap.add_argument("--max-files-per-trigger", type=int, default=None)

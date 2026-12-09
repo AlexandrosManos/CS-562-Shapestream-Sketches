@@ -1,0 +1,98 @@
+"""Count-Min repair of HLL registers for Variant A1."""
+
+from dataclasses import dataclass, field
+
+from .hll_sketches import GroupKey, HyperLogLog, group_key_bytes, register_and_rank, validate_precision
+
+
+@dataclass
+class _GroupState:
+    active_memberships: int = 0
+    candidates: set[tuple[int, int]] = field(default_factory=set)
+
+
+class CmHashHLLManager:
+    """Deletion Strategy 2: Count-Min over entity hashes (ephemeral HLL reconstruction)."""
+
+    def __init__(
+        self,
+        p: int = 10,
+        cms_width: int = 1024,
+        cms_depth: int = 4,
+        *,
+        deletion_cms_factory,
+    ) -> None:
+        """Create a fresh deletion sketch with the supplied width and depth.
+
+        The factory takes (width, depth) and returns a signed Count-Min sketch
+        providing update(key, delta), estimate(key), and state_bytes().
+        """
+        validate_precision(p)
+        self.p = p
+        self.deletion_cms = deletion_cms_factory(cms_width, cms_depth)
+        self._groups: dict[GroupKey, _GroupState] = {}
+
+    def add_item(self, key: GroupKey, item: str) -> None:
+        """Record one subject entering the group identified by key."""
+        self.add_bin(key, *register_and_rank(item, self.p), count=1)
+
+    def add_bin(self, key: GroupKey, register_index: int, rank: int, count: int) -> None:
+        rank_bin = (key, register_index, rank)
+        self.deletion_cms.update(rank_bin, count)
+
+        group = self._groups.get(key)
+        if group is None:
+            group = self._groups[key] = _GroupState()
+        group.active_memberships += count
+        group.candidates.add((register_index, rank))
+
+    def delete_item(self, key: GroupKey, item: str) -> None:
+        """Record one active subject leaving the group identified by key."""
+        self.delete_bin(key, *register_and_rank(item, self.p), count=1)
+
+    def delete_bin(self, key: GroupKey, register_index: int, rank: int, count: int) -> None:
+        group = self._groups[key]
+        rank_bin = (key, register_index, rank)
+
+        # A linear update subtracts one from every row for this bin.
+        group_is_empty = group.active_memberships == count
+        bin_will_be_zero = not group_is_empty and self.deletion_cms.estimate(rank_bin) == count
+        self.deletion_cms.update(rank_bin, -count)
+
+        if group_is_empty:
+            del self._groups[key]
+            return
+
+        group.active_memberships -= count
+        if bin_will_be_zero:
+            group.candidates.discard((register_index, rank))
+
+    def keys(self) -> set[GroupKey]:
+        return set(self._groups)
+
+    def reconstruct_hll(self, key: GroupKey) -> HyperLogLog:
+        """Build a fresh HLL from the highest estimated occupied rank per register."""
+        hll = HyperLogLog(self.p)
+        group = self._groups.get(key)
+        if group is None:
+            return hll
+
+        for register_index, rank in group.candidates:
+            if rank <= hll.registers[register_index]:
+                continue
+            if self.deletion_cms.estimate((key, register_index, rank)) > 0:
+                hll.registers[register_index] = rank
+        return hll
+
+    def estimate(self, key: GroupKey) -> float:
+        """Estimate the group's distinct subjects from the reconstructed registers."""
+        return self.reconstruct_hll(key).count()
+
+    def byte_size(self) -> int:
+        """Return logical group metadata bytes. Count the CMS arrays separately."""
+        # Each group has a UTF-8 key and an 8-byte membership count. A candidate
+        # needs 2 bytes for its register index and 1 byte for its rank.
+        return sum(
+            group_key_bytes(key) + 8 + 3 * len(group.candidates)
+            for key, group in self._groups.items()
+        )

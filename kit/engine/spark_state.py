@@ -5,6 +5,7 @@ from shapestream.common import RDF_TYPE
 from pyspark.sql.window import Window
 from pyspark.sql import functions as F
 from engine.contracts import TouchedSlice
+from engine.memberships import GROUP_COLUMNS, class_memberships, resolved_value_types
 from pathlib import Path
 import shutil
 import tempfile
@@ -268,6 +269,25 @@ class SparkState:
     ###################
     # public
     ###################
+    def get_active_memberships(self, kind: str, keys_df: DataFrame) -> DataFrame:
+        """Return distinct current subjects for the requested membership keys."""
+        columns = GROUP_COLUMNS.get(kind)
+        if columns is None:
+            raise ValueError(f"Invalid membership kind: {kind}")
+
+        data = self.data_triples
+        types = self.entity_types
+        memberships = class_memberships(types, data)
+        if kind == "property":
+            memberships = memberships.join(data.select("s", "p").distinct(), "s")
+        elif kind == "constraint":
+            obj_types = types.select(F.col("s").alias("o"), "cls")
+            memberships = memberships.join(resolved_value_types(data, obj_types), "s")
+        return (
+            memberships.join(keys_df.select(*columns), list(columns), "left_semi")
+            .select(*columns, "s")
+        )
+
     def cleanup(self) -> None:
         """Remove obsolete bucket versions.
 
@@ -301,4 +321,3 @@ class SparkState:
             for file in Path(path).rglob("*.parquet")
             if file.is_file()
         )
-    
