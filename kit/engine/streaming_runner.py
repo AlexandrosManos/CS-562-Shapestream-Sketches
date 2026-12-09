@@ -9,10 +9,15 @@ Run from the kit folder (inside the course container):
 
     python -m engine.streaming_runner --stream data/toy/streams/full --engine reference
     python -m engine.streaming_runner --stream data/dblp/streams/full --engine exact
-    python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096
+    python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096 --deletions cm_hash
+
+Sketch settings (checkpoint 2 contracts): --deletions is "epoch_merge" (the
+default) or "cm_hash"; "s1" and "s2" are accepted as aliases. --hll-p must be
+10, 12 or 14, --cm-width 1024, 4096 or 16384 and --cm-depth 4, unless
+--allow-off-grid is given.
 
 Output goes to runs/A1/<dataset>/<config>/ unless --out is given, with
-<config> = "exact", "reference" or "sketch_p<P>_w<W>[_<deletions>]", so every
+<config> = "exact", "reference" or "sketch_p<P>_w<W>_<strategy>", so every
 grid point has its own folder. The same string is written as meta.variant, so
 the rows that evaluate.py appends to results_A.csv can be told apart.
 
@@ -97,13 +102,44 @@ def make_engine(name: str, spark: SparkSession, **params: Any):
     return getattr(mod, cls_name)(spark, **params)
 
 
+# Checkpoint 2 sketch settings (kit/cp2_contracts, rule 1).
+DELETION_STRATEGIES = ("epoch_merge", "cm_hash")
+DEFAULT_STRATEGY = "epoch_merge"
+STRATEGY_ALIASES = {"s1": "epoch_merge", "s2": "cm_hash"}
+EXACT_STRATEGY = "exact"
+HLL_P_GRID = (10, 12, 14)
+CM_WIDTH_GRID = (1024, 4096, 16384)
+CM_DEPTH_GRID = (4,)
+BREAKDOWN_FIELDS = ("graph_bytes", "sketch_bytes", "auxiliary_bytes")
+
+
+def normalize_strategy(name: Optional[str]) -> str:
+    """Deletion strategy name -> 'epoch_merge' or 'cm_hash' (None means the default)."""
+    if name is None or not name.strip():
+        return DEFAULT_STRATEGY
+    key = name.strip().lower()
+    key = STRATEGY_ALIASES.get(key, key)
+    if key not in DELETION_STRATEGIES:
+        raise ValueError(f"unknown deletion strategy {name!r}; use one of "
+                         f"{', '.join(DELETION_STRATEGIES)} (aliases: {', '.join(STRATEGY_ALIASES)})")
+    return key
+
+
+def check_sketch_grid(hll_p: Optional[int], cm_width: Optional[int], cm_depth: Optional[int]) -> None:
+    """Reject sketch settings outside the grid of the project description."""
+    for flag, value, grid in (("--hll-p", hll_p, HLL_P_GRID), ("--cm-width", cm_width, CM_WIDTH_GRID),
+                              ("--cm-depth", cm_depth, CM_DEPTH_GRID)):
+        if value not in grid:
+            raise ValueError(f"{flag} {value} is not in the grid {list(grid)} "
+                             "(use --allow-off-grid for a test run)")
+
+
 def config_name(engine: str, hll_p: Optional[int] = None, cm_width: Optional[int] = None,
                 deletions: Optional[str] = None) -> str:
-    """Folder / variant name of one configuration, e.g. 'exact' or 'sketch_p12_w4096'."""
+    """Folder / variant name of one configuration, e.g. 'exact' or 'sketch_p12_w4096_epoch_merge'."""
     if engine != "sketch":
         return engine
-    name = f"sketch_p{hll_p}_w{cm_width}"
-    return f"{name}_{deletions}" if deletions else name
+    return f"sketch_p{hll_p}_w{cm_width}_{normalize_strategy(deletions)}"
 
 
 def epoch_dirs(stream_dir: str) -> list[tuple[int, str]]:
@@ -356,7 +392,10 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap.add_argument("--hll-p", type=int, default=12, help="sketch engine: HLL precision")
     ap.add_argument("--cm-width", type=int, default=1 << 12, help="sketch engine: Count-Min width")
     ap.add_argument("--cm-depth", type=int, default=4, help="sketch engine: Count-Min depth")
-    ap.add_argument("--deletions", default=None, help="sketch engine: deletion strategy name")
+    ap.add_argument("--deletions", default=None,
+                    help="sketch engine: epoch_merge (default) or cm_hash; aliases s1, s2")
+    ap.add_argument("--allow-off-grid", action="store_true",
+                    help="accept sketch settings outside the project grid (test runs only)")
     ap.add_argument("--out", help="output folder (default: runs/A1/<dataset>/<config>)")
     ap.add_argument("--variant", help="meta.variant (default: the config name)")
     ap.add_argument("--max-files-per-trigger", type=int, default=None)
@@ -385,6 +424,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     dataset = a.dataset or (dataset_name(a.stream) if a.stream else None)
     if not dataset:
         raise SystemExit("give --dataset when there is no --stream")
+    if a.engine == "sketch":
+        try:
+            a.deletions = normalize_strategy(a.deletions)
+            if not a.allow_off_grid:
+                check_sketch_grid(a.hll_p, a.cm_width, a.cm_depth)
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
     config = config_name(a.engine, a.hll_p, a.cm_width, a.deletions)
     out_dir = a.out or os.path.join("runs", TEAM, dataset, config)
 
