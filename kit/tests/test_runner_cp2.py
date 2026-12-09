@@ -9,6 +9,7 @@ Run from the kit folder inside the course container:
 """
 from __future__ import annotations
 
+import shlex
 import shutil
 import sys
 import tempfile
@@ -124,6 +125,35 @@ class RunnerCp2Tests(unittest.TestCase):
     def test_allow_off_grid_for_test_runs(self):
         self._run(self._out("out"), "--engine", "sketch", "--hll-p", "8", "--allow-off-grid")
         self.assertEqual(FakeSketchEngine.built[0]["hll_p"], 8)
+
+    # One command template for the whole grid (run_experiments.py --runner-command)
+    TEMPLATE = "--engine sketch --hll-p {hll_p} --cm-width {cm_width} --deletions {strategy}"
+
+    def _grid_args(self, strategy: str, hll_p: str, cm_width: str) -> list[str]:
+        """Fill the template the way run_experiments.run_engine_command does."""
+        values = {"strategy": strategy, "hll_p": hll_p, "cm_width": cm_width}
+        return [part.format_map(values) for part in shlex.split(self.TEMPLATE)]
+
+    def test_grid_template_runs_the_exact_baseline(self):
+        out = self._out("out")
+        self._run(out, *self._grid_args("exact", "", ""))
+        self.assertEqual(len(FakeExactEngine.built), 1)
+        self.assertEqual(FakeSketchEngine.built, [])
+        self.assertNotIn("hll_p", FakeExactEngine.built[0])
+        self.assertEqual(read_stats(str(out / "epoch0.json"))[0]["variant"], "exact")
+        self.assert_expected_stats(out)
+
+    def test_grid_template_runs_a_sketch_config(self):
+        out = self._out("out")
+        self._run(out, *self._grid_args("s1", "12", "4096"))
+        self.assertEqual(FakeExactEngine.built, [])
+        [params] = FakeSketchEngine.built
+        self.assertEqual((params["hll_p"], params["cm_width"], params["deletions"]), (12, 4096, "epoch_merge"))
+
+    def test_sketch_engine_needs_its_settings(self):
+        with self.assertRaises(SystemExit):
+            self._run(self._out("out"), *self._grid_args("s1", "", "4096"))
+        self.assertEqual(FakeSketchEngine.built, [])
 
 
 if __name__ == "__main__":

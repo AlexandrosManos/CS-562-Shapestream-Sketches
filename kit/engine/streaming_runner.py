@@ -14,7 +14,12 @@ Run from the kit folder (inside the course container):
 Sketch settings (checkpoint 2 contracts): --deletions is "epoch_merge" (the
 default) or "cm_hash"; "s1" and "s2" are accepted as aliases. --hll-p must be
 10, 12 or 14, --cm-width 1024, 4096 or 16384 and --cm-depth 4, unless
---allow-off-grid is given.
+--allow-off-grid is given. --deletions exact runs the exact engine and ignores
+the sketch settings, which may then be empty, so one command template can run
+the whole grid, baseline included (run_experiments.py --runner-command):
+
+    --engine sketch --hll-p {hll_p} --cm-width {cm_width} --deletions {strategy}
+    baseline row: --hll-p '' --cm-width '' --deletions exact  -> exact engine
 
 Output goes to runs/A1/<dataset>/<config>/ unless --out is given, with
 <config> = "exact", "reference" or "sketch_p<P>_w<W>_<strategy>", so every
@@ -123,6 +128,19 @@ def normalize_strategy(name: Optional[str]) -> str:
         raise ValueError(f"unknown deletion strategy {name!r}; use one of "
                          f"{', '.join(DELETION_STRATEGIES)} (aliases: {', '.join(STRATEGY_ALIASES)})")
     return key
+
+
+def optional_int(text: str) -> Optional[int]:
+    """argparse type: an integer, or an empty string for 'no value' (filled-in grid templates)."""
+    text = text.strip()
+    return int(text) if text else None
+
+
+def resolve_engine(engine: str, deletions: Optional[str]) -> str:
+    """--engine sketch --deletions exact is the exact baseline row of the grid."""
+    if engine == "sketch" and deletions is not None and deletions.strip().lower() == EXACT_STRATEGY:
+        return "exact"
+    return engine
 
 
 def check_sketch_grid(hll_p: Optional[int], cm_width: Optional[int], cm_depth: Optional[int]) -> None:
@@ -389,11 +407,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap.add_argument("--stream", help="e.g. data/toy/streams/full (required for the file source)")
     ap.add_argument("--dataset", help="dataset name in meta (default: taken from --stream)")
     ap.add_argument("--engine", choices=sorted(ENGINES), default="exact")
-    ap.add_argument("--hll-p", type=int, default=12, help="sketch engine: HLL precision")
-    ap.add_argument("--cm-width", type=int, default=1 << 12, help="sketch engine: Count-Min width")
-    ap.add_argument("--cm-depth", type=int, default=4, help="sketch engine: Count-Min depth")
+    ap.add_argument("--hll-p", type=optional_int, default=12, help="sketch engine: HLL precision")
+    ap.add_argument("--cm-width", type=optional_int, default=1 << 12, help="sketch engine: Count-Min width")
+    ap.add_argument("--cm-depth", type=optional_int, default=4, help="sketch engine: Count-Min depth")
     ap.add_argument("--deletions", default=None,
-                    help="sketch engine: epoch_merge (default) or cm_hash; aliases s1, s2")
+                    help="sketch engine: epoch_merge (default) or cm_hash; aliases s1, s2; "
+                         "'exact' runs the exact engine")
     ap.add_argument("--allow-off-grid", action="store_true",
                     help="accept sketch settings outside the project grid (test runs only)")
     ap.add_argument("--out", help="output folder (default: runs/A1/<dataset>/<config>)")
@@ -424,7 +443,12 @@ def main(argv: Optional[list[str]] = None) -> None:
     dataset = a.dataset or (dataset_name(a.stream) if a.stream else None)
     if not dataset:
         raise SystemExit("give --dataset when there is no --stream")
+    a.engine = resolve_engine(a.engine, a.deletions)
     if a.engine == "sketch":
+        missing = [flag for flag, value in (("--hll-p", a.hll_p), ("--cm-width", a.cm_width),
+                                            ("--cm-depth", a.cm_depth)) if value is None]
+        if missing:
+            raise SystemExit(f"the sketch engine needs a value for {', '.join(missing)}")
         try:
             a.deletions = normalize_strategy(a.deletions)
             if not a.allow_off_grid:
