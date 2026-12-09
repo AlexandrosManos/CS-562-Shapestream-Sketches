@@ -32,9 +32,7 @@ the rows that evaluate.py appends to results_A.csv can be told apart.
 run_info.json holds one entry per epoch ("0", "1", ...) and, for runs started
 from the command line, a "config" entry with the settings of the run: engine,
 sketch settings, source, Spark settings, CPU cores and every SHAPESTREAM_*
-environment variable (the graph-state options of spark_state.py). If the
-engine has a state_breakdown() method returning graph_bytes, sketch_bytes and
-auxiliary_bytes, those numbers are added to every epoch entry.
+environment variable (the graph-state options of spark_state.py).
 
 Engine contract: an engine class is built as
 `EngineClass(spark, **params)`, where params always holds `state_dir` and, for
@@ -133,7 +131,6 @@ EXACT_STRATEGY = "exact"
 HLL_P_GRID = (10, 12, 14)
 CM_WIDTH_GRID = (1024, 4096, 16384)
 CM_DEPTH_GRID = (4,)
-BREAKDOWN_FIELDS = ("graph_bytes", "sketch_bytes", "auxiliary_bytes")
 
 
 def normalize_strategy(name: Optional[str]) -> str:
@@ -334,21 +331,12 @@ class StreamingRunner:
             "events_per_s": round(n_events / latency) if latency > 0 else None,
             "state_mb": None if state_mb is None else round(float(state_mb), 3),
             "events": n_events,
-            **self._state_breakdown(),
         }
         self.run_info[str(epoch)] = info
         self._write_run_info()
         print(f"epoch {epoch}: {n_events} events in {latency:.2f}s "
               f"({info['events_per_s']} events/s, state {info['state_mb']} MB)", flush=True)
         return info
-
-    def _state_breakdown(self) -> dict:
-        """graph/sketch/auxiliary bytes, if the engine has a state_breakdown() method."""
-        method = getattr(self.engine, "state_breakdown", None)
-        if not callable(method):
-            return {}
-        parts = method() or {}
-        return {k: int(parts[k]) for k in BREAKDOWN_FIELDS if parts.get(k) is not None}
 
     def _write_run_info(self) -> None:
         path = os.path.join(self.out_dir, "run_info.json")

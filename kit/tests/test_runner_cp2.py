@@ -43,9 +43,6 @@ class FakeSketchEngine(ReferenceEngine):
         super().__init__(spark)
         FakeSketchEngine.built.append(params)
 
-    def state_breakdown(self) -> dict:
-        return {"graph_bytes": 1000 + len(self.triples), "sketch_bytes": 200, "auxiliary_bytes": 30}
-
 
 class FakeExactEngine(ReferenceEngine):
     """Stands in for ExactEngine, so a test can see which engine the runner built."""
@@ -163,7 +160,7 @@ class RunnerCp2Tests(unittest.TestCase):
             self._run(self._out("out"), *self._grid_args("s1", "", "4096"))
         self.assertEqual(FakeSketchEngine.built, [])
 
-    # Run settings and state breakdown in run_info.json
+    # Run settings in run_info.json
     def _run_info(self, out: Path) -> dict:
         return json.loads((out / "run_info.json").read_text())
 
@@ -187,16 +184,6 @@ class RunnerCp2Tests(unittest.TestCase):
         config = self._run_info(out)["config"]
         self.assertEqual(config["engine"], "exact")
         self.assertNotIn("sketch", config)
-
-    def test_state_breakdown_is_added_when_the_engine_reports_it(self):
-        sketch_out, exact_out = self._out("sketch"), self._out("exact")
-        self._run(sketch_out, *self._grid_args("s1", "12", "4096"))
-        self._run(exact_out, *self._grid_args("exact", "", ""))
-        for k in ("0", "1", "2"):
-            epoch = self._run_info(sketch_out)[k]
-            self.assertEqual((epoch["sketch_bytes"], epoch["auxiliary_bytes"]), (200, 30))
-            self.assertGreater(epoch["graph_bytes"], 1000)
-            self.assertFalse(set(self._run_info(exact_out)[k]) & {"graph_bytes", "sketch_bytes", "auxiliary_bytes"})
 
     def test_evaluate_still_reads_run_info(self):
         """shapestream.evaluate --run-info takes the epoch entry and ignores "config"."""
