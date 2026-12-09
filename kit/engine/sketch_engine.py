@@ -8,9 +8,9 @@ from pyspark.sql import DataFrame, Row, SparkSession, functions as F
 
 from .cm_hash_hll import CmHashHLLManager
 from .contracts import DEFAULT_DELETIONS, DELETION_STRATEGIES, StatsTuple
-from .count_min import CountMinSketch
+from .count_min import CountMinSketch, MultiplicitySketch
 from .epoch_merge_hll import EpochMergeHLLManager
-from .hll_sketches import HyperLogLog, group_key_bytes, validate_precision
+from .hll_sketches import HyperLogLog, validate_precision
 from .memberships import GROUP_COLUMNS
 from .sketch_deltas import sketch_deltas, subject_bin
 from .spark_state import SparkState
@@ -31,7 +31,7 @@ class SketchEngine:
         validate_precision(hll_p)
 
         self.value_frequency_cms = CountMinSketch(cm_width, cm_depth)
-        self.multiplicity_cms = CountMinSketch(cm_width, cm_depth)
+        self.multiplicity = MultiplicitySketch(cm_width, cm_depth)
         if strategy == "epoch_merge":
             self.hll = EpochMergeHLLManager(hll_p)
         else:
@@ -39,7 +39,6 @@ class SketchEngine:
                 hll_p, cm_width, cm_depth, deletion_cms_factory=CountMinSketch,
             )
         self.state = SparkState(spark, state_dir=state_dir)
-        self._multiplicities: dict[tuple[str, str], set[int]] = {}
         self._last_batch_id: int | None = None
         self._failed = False
 
@@ -69,7 +68,7 @@ class SketchEngine:
         if row.family == "value":
             self.value_frequency_cms.update(key, row.added - row.removed)
         elif row.family == "multiplicity":
-            self._update_multiplicity(key[:2], int(key[2]), row.added - row.removed)
+            self.multiplicity.update(*key, row.added - row.removed)
         else:
             register, rank = row.bin
             self._update_membership(key, register, rank, row.added, row.removed)
@@ -87,18 +86,6 @@ class SketchEngine:
             if removed:
                 self.hll.delete_bin(key, register, rank, removed)
 
-    def _update_multiplicity(self, key: tuple[str, str], k: int, delta: int) -> None:
-        bin_key = (*key, k)
-        self.multiplicity_cms.update(bin_key, delta)
-        if delta > 0:
-            self._multiplicities.setdefault(key, set()).add(k)
-        elif self.multiplicity_cms.estimate(bin_key) == 0:
-            candidates = self._multiplicities.get(key)
-            if candidates is not None:
-                candidates.discard(k)
-                if not candidates:
-                    del self._multiplicities[key]
-
     def on_epoch_end(self, epoch: int) -> None:
         self._check_state()
         if isinstance(self.hll, EpochMergeHLLManager):
@@ -113,9 +100,7 @@ class SketchEngine:
                 LOG.info("Epoch %d rebuilt %d dirty groups in %.3fs",
                          epoch, len(dirty), time.perf_counter() - start)
 
-        active = self.hll.keys()
-        for key in self._multiplicities.keys() - active:
-            del self._multiplicities[key]
+        self.multiplicity.retain(self.hll.keys())
 
     def _rebuild_dirty_groups(self, dirty: set[tuple[str, ...]]) -> dict[tuple[str, ...], HyperLogLog]:
         rebuilt = {}
@@ -154,11 +139,7 @@ class SketchEngine:
                 continue
             support = min(count, classes.get(key[0], 0))
             if support:
-                max_count = max(
-                    (k for k in self._multiplicities.get(key, ())
-                     if self.multiplicity_cms.estimate((*key, k)) > 0),
-                    default=1,
-                )
+                max_count = self.multiplicity.max_count(*key)
                 properties[key] = (support, int(support == classes[key[0]]), max_count)
         constraints = {}
         for key, count in estimates.items():
@@ -171,10 +152,8 @@ class SketchEngine:
     def state_breakdown(self) -> dict[str, int]:
         """Size of active graph files, retained sketch arrays, and logical metadata."""
         self._check_state()
-        sketch_bytes = self.value_frequency_cms.state_bytes() + self.multiplicity_cms.state_bytes()
-        auxiliary_bytes = sum(
-            group_key_bytes(key) + 8 * len(counts) for key, counts in self._multiplicities.items()
-        )
+        sketch_bytes = self.value_frequency_cms.state_bytes() + self.multiplicity.state_bytes()
+        auxiliary_bytes = self.multiplicity.metadata_bytes()
         if isinstance(self.hll, EpochMergeHLLManager):
             sketch_bytes += self.hll.byte_size()
             auxiliary_bytes += self.hll.metadata_bytes()

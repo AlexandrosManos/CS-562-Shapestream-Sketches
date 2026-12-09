@@ -1,0 +1,187 @@
+{
+  "epoch": 3,
+  "class_membership_deltas": [
+    {
+      "cls": "http://example.org/Article",
+      "s": "http://example.org/s2",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Conference",
+      "s": "http://example.org/v0",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "s": "http://example.org/paper0",
+      "delta": 1
+    },
+    {
+      "cls": "urn:shapestream:Untyped",
+      "s": "http://example.org/s2",
+      "delta": 1
+    }
+  ],
+  "property_membership_deltas": [
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/author",
+      "s": "http://example.org/paper1",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/title",
+      "s": "http://example.org/s2",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/author",
+      "s": "http://example.org/paper0",
+      "delta": 1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/venue",
+      "s": "http://example.org/paper0",
+      "delta": 1
+    },
+    {
+      "cls": "urn:shapestream:Untyped",
+      "p": "http://example.org/title",
+      "s": "http://example.org/s2",
+      "delta": 1
+    }
+  ],
+  "constraint_membership_deltas": [
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/author",
+      "vtype": "http://www.w3.org/2001/XMLSchema#string",
+      "s": "http://example.org/paper1",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/title",
+      "vtype": "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+      "s": "http://example.org/s2",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/venue",
+      "vtype": "http://example.org/Conference",
+      "s": "http://example.org/paper0",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/venue",
+      "vtype": "urn:shapestream:IRI",
+      "s": "http://example.org/paper0",
+      "delta": 1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/author",
+      "vtype": "http://www.w3.org/2001/XMLSchema#string",
+      "s": "http://example.org/paper0",
+      "delta": 1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/venue",
+      "vtype": "urn:shapestream:IRI",
+      "s": "http://example.org/paper0",
+      "delta": 1
+    },
+    {
+      "cls": "urn:shapestream:Untyped",
+      "p": "http://example.org/title",
+      "vtype": "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+      "s": "http://example.org/s2",
+      "delta": 1
+    }
+  ],
+  "multiplicity_deltas": [
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/author",
+      "k": 1,
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/title",
+      "k": 1,
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/author",
+      "k": 1,
+      "delta": 1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/venue",
+      "k": 1,
+      "delta": 1
+    },
+    {
+      "cls": "urn:shapestream:Untyped",
+      "p": "http://example.org/title",
+      "k": 1,
+      "delta": 1
+    }
+  ],
+  "value_frequency_deltas": [
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/author",
+      "o": "Alice",
+      "okind": "literal",
+      "dt": "http://www.w3.org/2001/XMLSchema#string",
+      "lang": null,
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/title",
+      "o": "Draft",
+      "okind": "literal",
+      "dt": "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+      "lang": "en",
+      "delta": -1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/author",
+      "o": "Carol",
+      "okind": "literal",
+      "dt": "http://www.w3.org/2001/XMLSchema#string",
+      "lang": null,
+      "delta": 1
+    },
+    {
+      "cls": "http://example.org/Review",
+      "p": "http://example.org/venue",
+      "o": "http://example.org/v0",
+      "okind": "iri",
+      "dt": null,
+      "lang": null,
+      "delta": 1
+    },
+    {
+      "cls": "urn:shapestream:Untyped",
+      "p": "http://example.org/title",
+      "o": "Draft",
+      "okind": "literal",
+      "dt": "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+      "lang": "en",
+      "delta": 1
+    }
+  ]
+}
