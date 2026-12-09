@@ -26,6 +26,13 @@ Output goes to runs/A1/<dataset>/<config>/ unless --out is given, with
 grid point has its own folder. The same string is written as meta.variant, so
 the rows that evaluate.py appends to results_A.csv can be told apart.
 
+run_info.json holds one entry per epoch ("0", "1", ...) and, for runs started
+from the command line, a "config" entry with the settings of the run: engine,
+sketch settings, source, Spark settings, CPU cores and every SHAPESTREAM_*
+environment variable (the graph-state options of spark_state.py). If the
+engine has a state_breakdown() method returning graph_bytes, sketch_bytes and
+auxiliary_bytes, those numbers are added to every epoch entry.
+
 Engine contract: an engine class is built as
 `EngineClass(spark, **params)`, where params always holds `state_dir` and, for
 the sketch engine, `hll_p`, `cm_width`, `cm_depth` and `deletions`.
@@ -203,7 +210,8 @@ class StreamingRunner:
     """Feeds one engine epoch by epoch and writes the statistics and run info."""
 
     def __init__(self, spark: SparkSession, engine, out_dir: str, meta: dict,
-                 order_by_seq: bool = True, max_files_per_trigger: Optional[int] = None) -> None:
+                 order_by_seq: bool = True, max_files_per_trigger: Optional[int] = None,
+                 run_config: Optional[dict] = None) -> None:
         self.spark = spark
         self.engine = engine
         self.out_dir = out_dir
@@ -211,7 +219,7 @@ class StreamingRunner:
         self.order_by_seq = order_by_seq
         self.max_files_per_trigger = max_files_per_trigger
         self.next_batch_id = 0
-        self.run_info: dict[str, dict] = {}
+        self.run_info: dict[str, dict] = {"config": dict(run_config)} if run_config else {}
         os.makedirs(out_dir, exist_ok=True)
         # Fresh streaming checkpoints on every run: with an old checkpoint the
         # file source thinks the files were already processed and reads nothing.
@@ -255,12 +263,21 @@ class StreamingRunner:
             "events_per_s": round(n_events / latency) if latency > 0 else None,
             "state_mb": None if state_mb is None else round(float(state_mb), 3),
             "events": n_events,
+            **self._state_breakdown(),
         }
         self.run_info[str(epoch)] = info
         self._write_run_info()
         print(f"epoch {epoch}: {n_events} events in {latency:.2f}s "
               f"({info['events_per_s']} events/s, state {info['state_mb']} MB)", flush=True)
         return info
+
+    def _state_breakdown(self) -> dict:
+        """graph/sketch/auxiliary bytes, if the engine reports them (CP2 contracts)."""
+        method = getattr(self.engine, "state_breakdown", None)
+        if not callable(method):
+            return {}
+        parts = method() or {}
+        return {k: int(parts[k]) for k in BREAKDOWN_FIELDS if parts.get(k) is not None}
 
     def _write_run_info(self) -> None:
         path = os.path.join(self.out_dir, "run_info.json")
@@ -401,6 +418,37 @@ class StreamingRunner:
         return os.path.join(self.pending_root, f"epoch{epoch}")
 
 
+def describe_run(a: argparse.Namespace, dataset: str, spark: SparkSession) -> dict:
+    """The settings of one command-line run, stored as run_info.json["config"]."""
+    conf = spark.sparkContext.getConf()
+    config: dict[str, Any] = {
+        "engine": a.engine,
+        "dataset": dataset,
+        "source": a.source,
+        "stream": a.stream,
+        "order_by_seq": not a.no_seq_order,
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "cpu_cores": os.cpu_count(),
+        "spark": {
+            "version": spark.version,
+            "master": conf.get("spark.master"),
+            "driver_memory": conf.get("spark.driver.memory"),
+            "shuffle_partitions": spark.conf.get("spark.sql.shuffle.partitions"),
+        },
+        "env": {k: v for k, v in sorted(os.environ.items()) if k.startswith("SHAPESTREAM_")},
+    }
+    if a.engine == "sketch":
+        config["sketch"] = {"hll_p": a.hll_p, "cm_width": a.cm_width, "cm_depth": a.cm_depth,
+                            "deletions": a.deletions, "allow_off_grid": a.allow_off_grid}
+    if a.source == "kafka":
+        config["kafka"] = {"topic": a.topic, "partitions": a.partitions,
+                           "starting_offsets": a.starting_offsets,
+                           "max_offsets_per_trigger": a.max_offsets_per_trigger}
+    else:
+        config["max_files_per_trigger"] = a.max_files_per_trigger
+    return config
+
+
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--source", choices=["file", "kafka"], default="file")
@@ -467,7 +515,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     runner = StreamingRunner(spark, engine, out_dir,
                              {"team": TEAM, "variant": a.variant or config, "dataset": dataset},
                              order_by_seq=not a.no_seq_order,
-                             max_files_per_trigger=a.max_files_per_trigger)
+                             max_files_per_trigger=a.max_files_per_trigger,
+                             run_config=describe_run(a, dataset, spark))
     if a.source == "file":
         runner.run_files(a.stream)
     else:

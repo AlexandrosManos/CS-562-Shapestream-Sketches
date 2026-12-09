@@ -9,12 +9,17 @@ Run from the kit folder inside the course container:
 """
 from __future__ import annotations
 
+import csv
+import json
+import os
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 KIT_DIR = Path(__file__).resolve().parents[1]
 if str(KIT_DIR) not in sys.path:
@@ -37,6 +42,9 @@ class FakeSketchEngine(ReferenceEngine):
     def __init__(self, spark, **params):
         super().__init__(spark)
         FakeSketchEngine.built.append(params)
+
+    def state_breakdown(self) -> dict:
+        return {"graph_bytes": 1000 + len(self.triples), "sketch_bytes": 200, "auxiliary_bytes": 30}
 
 
 class FakeExactEngine(ReferenceEngine):
@@ -154,6 +162,60 @@ class RunnerCp2Tests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self._run(self._out("out"), *self._grid_args("s1", "", "4096"))
         self.assertEqual(FakeSketchEngine.built, [])
+
+    # Run settings and state breakdown in run_info.json
+    def _run_info(self, out: Path) -> dict:
+        return json.loads((out / "run_info.json").read_text())
+
+    def test_run_info_records_the_run_settings(self):
+        out = self._out("out")
+        with mock.patch.dict(os.environ, {"SHAPESTREAM_GRAPH_COMPRESSION": "zstd"}):
+            self._run(out, *self._grid_args("s2", "10", "1024"))
+        info = self._run_info(out)
+        self.assertEqual(sorted(info), ["0", "1", "2", "config"])
+        config = info["config"]
+        self.assertEqual((config["engine"], config["dataset"], config["source"]), ("sketch", "mock", "file"))
+        self.assertEqual(config["sketch"], {"hll_p": 10, "cm_width": 1024, "cm_depth": 4,
+                                            "deletions": "cm_hash", "allow_off_grid": False})
+        self.assertEqual(config["env"].get("SHAPESTREAM_GRAPH_COMPRESSION"), "zstd")
+        for field in ("version", "master", "shuffle_partitions"):
+            self.assertIsNotNone(config["spark"][field], field)
+
+    def test_exact_run_records_no_sketch_settings(self):
+        out = self._out("out")
+        self._run(out, *self._grid_args("exact", "", ""))
+        config = self._run_info(out)["config"]
+        self.assertEqual(config["engine"], "exact")
+        self.assertNotIn("sketch", config)
+
+    def test_state_breakdown_is_added_when_the_engine_reports_it(self):
+        sketch_out, exact_out = self._out("sketch"), self._out("exact")
+        self._run(sketch_out, *self._grid_args("s1", "12", "4096"))
+        self._run(exact_out, *self._grid_args("exact", "", ""))
+        for k in ("0", "1", "2"):
+            epoch = self._run_info(sketch_out)[k]
+            self.assertEqual((epoch["sketch_bytes"], epoch["auxiliary_bytes"]), (200, 30))
+            self.assertGreater(epoch["graph_bytes"], 1000)
+            self.assertFalse(set(self._run_info(exact_out)[k]) & {"graph_bytes", "sketch_bytes", "auxiliary_bytes"})
+
+    def test_evaluate_still_reads_run_info(self):
+        """shapestream.evaluate --run-info takes the epoch entry and ignores "config"."""
+        out = self._out("out")
+        self._run(out, *self._grid_args("s1", "12", "4096"))
+        results = out / "results.csv"
+        subprocess.run([sys.executable, "-m", "shapestream.evaluate",
+                        "--gold", str(base.CONTRACT_DIR / "3_expected_stats_epoch1.json"),
+                        "--pred", str(out / "epoch1.json"), "--run-info", str(out / "run_info.json"),
+                        "--results", str(results)], cwd=KIT_DIR, check=True, capture_output=True)
+        with results.open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows), 3)
+        epoch1 = self._run_info(out)["1"]
+        for row in rows:
+            self.assertEqual(float(row["latency_s"]), epoch1["latency_s"])
+            self.assertEqual(float(row["state_mb"]), epoch1["state_mb"])
+        # the mock is tiny: only sigma = 1 has constraints, the stricter rows are empty
+        self.assertEqual(next(r for r in rows if r["sigma"] == "1")["f1"], "1.0")
 
 
 if __name__ == "__main__":
