@@ -56,13 +56,19 @@ shapestream.replay_to_kafka. One micro-batch can hold the end of epoch k, the
 partitions do not advance together. So the runner feeds only the rows of the
 open epoch k, stages rows of later epochs in <out>/_pending/, and closes epoch
 k once its marker has arrived on every partition of the topic. Then it feeds
-the staged rows of k+1 before any newer ones. The topic keeps old replays, so
-use a fresh topic for every run:
+the staged rows of k+1 before any newer ones.
 
-    python -m shapestream.replay_to_kafka --stream data/toy/streams/full --topic kg-toy-run1 --rate 0
-    python -m engine.streaming_runner --source kafka --topic kg-toy-run1 --stream data/toy/streams/full --engine reference
+A topic must hold exactly one replay of the stream, but reading it does not
+remove anything, so many runs can share one replay: every run starts a fresh
+streaming checkpoint and reads the topic from the start. With --replay the
+runner replays --stream into --topic itself when the topic is empty or does
+not exist, and reuses it when it already holds exactly one full replay
+(events + one checkpoint marker per epoch and partition); any other message
+count stops the run. The replay time is not part of the epoch latency.
 
-With Kafka, --stream only gives the number of epochs and the dataset name, and
+    python -m engine.streaming_runner --source kafka --replay --topic toy-replay --stream data/toy/streams/full --engine exact
+
+With Kafka, --stream gives the number of epochs and the dataset name, and
 the latency of epoch k runs from the first micro-batch that carries epoch k (or
 from the close of epoch k-1, if that is later) until epoch<k>.json is written.
 """
@@ -74,6 +80,7 @@ import importlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from collections import defaultdict
@@ -190,6 +197,66 @@ def fresh_state_dir(out_dir: str) -> str:
     shutil.rmtree(state_dir, ignore_errors=True)
     os.makedirs(state_dir)
     return state_dir
+
+
+def stream_size(stream_dir: str) -> tuple[int, int]:
+    """(events, epochs) of a stream folder: from manifest.json, or by counting lines."""
+    manifest = os.path.join(stream_dir, "manifest.json")
+    if os.path.exists(manifest):
+        with open(manifest, encoding="utf-8") as f:
+            epochs = json.load(f)["epochs"]
+        return sum(int(e["events"]) for e in epochs), len(epochs)
+    dirs = epoch_dirs(stream_dir)
+    events = 0
+    for _, path in dirs:
+        for part in glob.glob(os.path.join(path, "part-*")):
+            with open(part, encoding="utf-8") as f:
+                events += sum(1 for line in f if line.strip())
+    return events, len(dirs)
+
+
+def topic_message_count(bootstrap: str, topic: str) -> Optional[tuple[int, int]]:
+    """(messages, partitions) of a topic, or None if the topic does not exist."""
+    from kafka import KafkaAdminClient, KafkaConsumer, TopicPartition
+
+    admin = KafkaAdminClient(bootstrap_servers=bootstrap)
+    try:
+        if topic not in admin.list_topics():
+            return None
+    finally:
+        admin.close()
+    consumer = KafkaConsumer(bootstrap_servers=bootstrap)
+    try:
+        parts = [TopicPartition(topic, p) for p in sorted(consumer.partitions_for_topic(topic) or ())]
+        ends, begins = consumer.end_offsets(parts), consumer.beginning_offsets(parts)
+    finally:
+        consumer.close()
+    return sum(ends[p] - begins[p] for p in parts), len(parts)
+
+
+def ensure_replayed(stream_dir: str, bootstrap: str, topic: str) -> str:
+    """Make sure the topic holds exactly one replay of the stream.
+
+    Replays the stream (replay_to_kafka --rate 0) when the topic is empty or
+    missing and returns "replayed"; returns "reused" when the topic already
+    holds one full replay; raises RuntimeError for any other message count.
+    """
+    events, epochs = stream_size(stream_dir)
+    found = topic_message_count(bootstrap, topic)
+    status = "reused"
+    if found is None or found[0] == 0:
+        subprocess.run([sys.executable, "-m", "shapestream.replay_to_kafka", "--stream", stream_dir,
+                        "--topic", topic, "--bootstrap", bootstrap, "--rate", "0"],
+                       cwd=KIT_DIR, check=True)
+        found = topic_message_count(bootstrap, topic)
+        status = "replayed"
+    messages, partitions = found if found else (0, 0)
+    expected = events + epochs * partitions
+    if messages != expected:
+        raise RuntimeError(f"topic {topic!r} holds {messages} messages, but one replay of {stream_dir} "
+                           f"is {expected} ({events} events + {epochs} epochs x {partitions} partitions); "
+                           "use a fresh topic")
+    return status
 
 
 def kafka_partitions(bootstrap: str, topic: str) -> set[int]:
@@ -443,7 +510,8 @@ def describe_run(a: argparse.Namespace, dataset: str, spark: SparkSession) -> di
     if a.source == "kafka":
         config["kafka"] = {"topic": a.topic, "partitions": a.partitions,
                            "starting_offsets": a.starting_offsets,
-                           "max_offsets_per_trigger": a.max_offsets_per_trigger}
+                           "max_offsets_per_trigger": a.max_offsets_per_trigger,
+                           "replay": getattr(a, "replay_status", None)}
     else:
         config["max_files_per_trigger"] = a.max_files_per_trigger
     return config
@@ -478,6 +546,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     kafka.add_argument("--starting-offsets", default="earliest")
     kafka.add_argument("--max-offsets-per-trigger", type=int, default=None)
     kafka.add_argument("--timeout", type=float, default=None, help="give up after this many seconds")
+    kafka.add_argument("--replay", action="store_true",
+                       help="replay --stream into --topic first if the topic is empty; reuse it if it "
+                            "already holds exactly one full replay")
     return ap.parse_args(argv)
 
 
@@ -488,6 +559,14 @@ def main(argv: Optional[list[str]] = None) -> None:
     num_epochs = a.num_epochs or (len(epoch_dirs(a.stream)) if a.stream else None)
     if a.source == "kafka" and not num_epochs:
         raise SystemExit("--source kafka needs --stream or --num-epochs")
+    a.replay_status = None
+    if a.replay:
+        if a.source != "kafka" or not a.stream:
+            raise SystemExit("--replay needs --source kafka and --stream")
+        try:
+            a.replay_status = ensure_replayed(a.stream, a.bootstrap, a.topic)
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from e
     dataset = a.dataset or (dataset_name(a.stream) if a.stream else None)
     if not dataset:
         raise SystemExit("give --dataset when there is no --stream")
