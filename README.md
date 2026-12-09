@@ -42,8 +42,34 @@ See `SETUP.md` for how to build the data, and `SETUP_REPORT.txt` for the result 
 
 ## Running
 
+All commands run inside the course Spark container, from the `kit/` folder.
+
+**Exact engine (baseline):**
+
 ```bash
--
+python -m engine.streaming_runner --stream data/dblp/streams/full --engine exact --driver-memory 4g
+```
+
+**Sketch engine (A1):** pick `--hll-p` (10, 12, 14), `--cm-width` (1024, 4096, 16384) and the deletion strategy `--deletions` (`s1` = per-epoch HLL merge, `s2` = Count-Min over entity hashes):
+
+```bash
+python -m engine.streaming_runner --stream data/dblp/streams/full --engine sketch --hll-p 12 --cm-width 4096 --deletions s1 --driver-memory 4g
+```
+
+Results go to `runs/A1/<dataset>/<config>/`: one `epoch<k>.json` per epoch and a `run_info.json` with latency, throughput and state size.
+
+**From Kafka instead of files:** add `--source kafka --replay --topic dblp-replay`. `--replay` fills the topic the first time, and later runs reuse it.
+
+**Evaluate one epoch against the gold:**
+
+```bash
+python -m shapestream.evaluate --gold data/dblp/gold/epoch1.json --pred runs/A1/dblp/exact/epoch1.json --run-info runs/A1/dblp/exact/run_info.json --results results/results_A.csv
+```
+
+**Tests:**
+
+```bash
+python -m unittest discover -s tests
 ```
 
 ## Team
