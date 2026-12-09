@@ -25,6 +25,7 @@ class SketchEngine:
         cm_width: int = 1024, cm_depth: int = 4, deletions: str | None = None,
     ) -> None:
         strategy = DEFAULT_DELETIONS if deletions is None else deletions
+        strategy = {"s1": "epoch_merge", "s2": "cm_hash"}.get(strategy, strategy)
         if strategy not in DELETION_STRATEGIES:
             raise ValueError(f"Unknown sketch deletion strategy: {strategy!r}")
         validate_precision(hll_p)
