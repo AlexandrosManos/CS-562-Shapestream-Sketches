@@ -258,6 +258,28 @@ def _mean_std(values: list[float]) -> tuple[float, float]:
     )
 
 
+def _latency_groups(rows: list[dict], dataset: str) -> dict[tuple[str, int], list[float]]:
+    """Group per-run latency values by variant and epoch at sigma=10, tau=0.1."""
+    groups = defaultdict(list)
+    for row in rows:
+        if (
+            row.get("dataset") != dataset
+            or _float(row, "sigma") != 10
+            or _float(row, "tau") != 0.1
+        ):
+            continue
+        latency = _float(row, "latency_s")
+        if latency is None:
+            continue
+        variant, _ = _variant_and_run(row.get("variant", "unknown"))
+        parts = variant.split("-")
+        label = "exact" if variant == "exact" else (
+            f"A1 {parts[1]}" if parts[0] == "A1" and len(parts) > 1 else variant
+        )
+        groups[(label, int(row["epoch"]))].append(latency)
+    return dict(groups)
+
+
 def _read_batch_latency(path: str | Path, dataset: str) -> dict[int, dict]:
     with open(path, encoding="utf-8") as f:
         content = json.load(f)
@@ -275,11 +297,15 @@ def generate_plots(
     output_dir: str,
     batch_latency: str,
     dataset: str = "dblp",
+    timing_results_csv: str | None = None,
 ) -> list[Path]:
-    """Write the three Section 5 figures, summary metrics, and deletion analysis."""
+    """Write report figures, reading Kafka latency from its optional separate CSV."""
     rows = _rows(results_csv)
     if not rows:
         raise ValueError("Results CSV contains no rows")
+    timing_rows = _rows(timing_results_csv) if timing_results_csv else rows
+    if not timing_rows:
+        raise ValueError("Timing results CSV contains no rows")
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     summary = write_summary(
@@ -391,17 +417,7 @@ def generate_plots(
     fig.savefig(tradeoff_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    latency_groups = defaultdict(list)
-    for row in raw_rows:
-        latency = _float(row, "latency_s")
-        if latency is None:
-            continue
-        variant, _ = _variant_and_run(row.get("variant", "unknown"))
-        parts = variant.split("-")
-        label = "exact" if variant == "exact" else (
-            f"A1 {parts[1]}" if parts[0] == "A1" and len(parts) > 1 else variant
-        )
-        latency_groups[(label, int(row["epoch"]))].append(latency)
+    latency_groups = _latency_groups(timing_rows, dataset)
     if not latency_groups:
         raise ValueError(f"No latency_s values found for {dataset}")
     batch = _read_batch_latency(batch_latency, dataset)
@@ -438,10 +454,18 @@ def main() -> None:
         "--batch-latency", default=str(KIT_DIR / "results/batch_reextraction.json"),
         help="JSON output from scripts_team/benchmark_batch.py",
     )
+    ap.add_argument(
+        "--timing-results",
+        help="Optional Kafka-timing metrics CSV; F1 and trade-off plots still use --results",
+    )
     ap.add_argument("--dataset", default="dblp")
     args = ap.parse_args()
     for path in generate_plots(
-        args.results, args.output_dir, args.batch_latency, args.dataset
+        args.results,
+        args.output_dir,
+        args.batch_latency,
+        args.dataset,
+        args.timing_results,
     ):
         print(path)
 

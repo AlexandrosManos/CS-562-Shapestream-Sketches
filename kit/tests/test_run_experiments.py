@@ -18,9 +18,13 @@ from scripts_team.run_experiments import (
     DELETION_STRATEGIES,
     HLL_VALUES,
     config_variant,
+    append_run_metadata,
+    evaluated_epochs,
     parameter_grid,
     prediction_run_dir,
+    predictions_complete,
     run_evaluation,
+    _merge_evaluation_results,
 )
 
 
@@ -58,6 +62,73 @@ class RunExperimentsTests(unittest.TestCase):
             pred_root / "toy" / "exact" / "run_1",
         )
 
+    def test_completed_predictions_require_every_requested_epoch(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pred_dir = Path(temp_dir)
+            (pred_dir / "epoch0.json").write_text("{}", encoding="utf-8")
+
+            self.assertFalse(predictions_complete(pred_dir, [0, 1]))
+            (pred_dir / "epoch1.json").write_text("{}", encoding="utf-8")
+            self.assertTrue(predictions_complete(pred_dir, [0, 1]))
+
+    def test_evaluated_epochs_requires_all_threshold_rows(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            results = Path(temp_dir) / "results.csv"
+            results.write_text(
+                "team,variant,dataset,epoch,sigma,tau\n"
+                "A1,A1-s1-run1,toy,0,1,0.0\n"
+                "A1,A1-s1-run1,toy,0,10,0.1\n"
+                "A1,A1-s1-run1,toy,1,1,0.0\n",
+                encoding="utf-8",
+            )
+            with results.open("a", encoding="utf-8") as f:
+                f.write(
+                    "B1,A1-s1-run1,toy,1,1,0.0\n"
+                    "B1,A1-s1-run1,toy,1,10,0.1\n"
+                    "B1,A1-s1-run1,toy,1,50,0.25\n"
+                )
+
+            self.assertEqual(
+                evaluated_epochs(results, "toy", "A1-s1-run1", [0, 1]),
+                set(),
+            )
+            with results.open("a", encoding="utf-8") as f:
+                f.write("A1,A1-s1-run1,toy,0,50,0.25\n")
+                f.write("A1,A1-s1-run1,toy,1,10,0.1\n")
+                f.write("A1,A1-s1-run1,toy,1,50,0.25\n")
+
+            self.assertEqual(
+                evaluated_epochs(results, "toy", "A1-s1-run1", [0, 1]),
+                {0, 1},
+            )
+
+    def test_run_metadata_is_upserted_for_same_dataset_config_and_run(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            results = Path(temp_dir) / "results.csv"
+            first = {"dataset": "toy", "variant": "exact", "run": 1, "attempt": 1}
+            updated = {"dataset": "toy", "variant": "exact", "run": 1, "attempt": 2}
+
+            append_run_metadata(str(results), first)
+            append_run_metadata(str(results), updated)
+
+            manifest = json.loads(results.with_suffix(".manifest.json").read_text())
+            self.assertEqual(manifest, [updated])
+
+    def test_evaluation_merge_does_not_duplicate_existing_metric_rows(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            existing = root / "results.csv"
+            new = root / "new.csv"
+            header = "team,variant,dataset,epoch,sigma,tau,f1\n"
+            row0 = "A1,A1-run1,toy,0,10,0.1,0.8\n"
+            row1 = "A1,A1-run1,toy,1,10,0.1,0.9\n"
+            existing.write_text(header + row0, encoding="utf-8")
+            new.write_text(header + row0 + row1, encoding="utf-8")
+
+            _merge_evaluation_results(new, existing)
+
+            self.assertEqual(existing.read_text(encoding="utf-8"), header + row0 + row1)
+
     def test_evaluation_uses_configured_variant_without_mutating_prediction(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -79,6 +150,11 @@ class RunExperimentsTests(unittest.TestCase):
                 pred_arg = command[command.index("--pred") + 1]
                 evaluated_prediction.update(
                     json.loads(Path(pred_arg).read_text(encoding="utf-8"))
+                )
+                results_arg = Path(command[command.index("--results") + 1])
+                results_arg.write_text(
+                    "team,variant,dataset,epoch,sigma,tau\n",
+                    encoding="utf-8",
                 )
 
             with patch(

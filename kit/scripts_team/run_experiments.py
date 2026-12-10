@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import platform
@@ -17,8 +18,10 @@ from pathlib import Path
 HLL_VALUES = (10, 12, 14)
 CM_WIDTH_VALUES = (1 << 10, 1 << 12, 1 << 14)
 DATASETS = ("toy", "dblp")
+TEAM = "A1"
 RUNS_PER_CONFIG = 3
 SPARK_SETTINGS = {"spark.sql.shuffle.partitions": "8"}
+EVALUATION_THRESHOLDS = ((1.0, 0.0), (10.0, 0.1), (50.0, 0.25))
 DELETION_STRATEGIES = {
     "s1": "per-epoch HLL merge",
     "s2": "Count-Min over entity hashes",
@@ -60,13 +63,22 @@ def machine_specs() -> dict:
 
 
 def append_run_metadata(results_csv: str, run_metadata: dict) -> None:
-    """Append a machine/configuration manifest alongside evaluation rows."""
+    """Insert or update one machine/configuration manifest entry."""
     path = Path(results_csv)
     path.parent.mkdir(parents=True, exist_ok=True)
     manifest = path.with_suffix(".manifest.json")
-    current = []
+    current: list[dict] = []
     if manifest.exists():
         current = json.loads(manifest.read_text(encoding="utf-8"))
+    identity = (
+        run_metadata.get("dataset"),
+        run_metadata.get("variant"),
+        run_metadata.get("run"),
+    )
+    current = [
+        item for item in current
+        if (item.get("dataset"), item.get("variant"), item.get("run")) != identity
+    ]
     current.append(run_metadata)
     manifest.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
 
@@ -86,6 +98,106 @@ def prediction_run_dir(
 ) -> Path:
     """Return the prediction directory for one dataset/configuration/run."""
     return pred_root / dataset / variant_name / f"run_{run}"
+
+
+def predictions_complete(pred_dir: str | Path, epochs: list[int]) -> bool:
+    """Return whether the prediction directory has every requested epoch file."""
+    pred = Path(pred_dir)
+    return bool(epochs) and all(
+        (pred / f"epoch{epoch}.json").is_file() for epoch in epochs
+    )
+
+
+def evaluated_epochs(
+    results_csv: str | Path,
+    dataset: str,
+    variant_name: str,
+    epochs: list[int],
+) -> set[int]:
+    """Return epochs with a complete row for each evaluation threshold."""
+    path = Path(results_csv)
+    if not path.is_file():
+        return set()
+
+    thresholds_by_epoch: dict[int, set[tuple[float, float]]] = {}
+    with path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if (
+                row.get("team") != TEAM
+                or row.get("dataset") != dataset
+                or row.get("variant") != variant_name
+            ):
+                continue
+            try:
+                epoch = int(row["epoch"])
+                threshold = (float(row["sigma"]), float(row["tau"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if epoch in epochs and threshold in EVALUATION_THRESHOLDS:
+                thresholds_by_epoch.setdefault(epoch, set()).add(threshold)
+    return {
+        epoch for epoch, thresholds in thresholds_by_epoch.items()
+        if set(EVALUATION_THRESHOLDS).issubset(thresholds)
+    }
+
+
+def _merge_evaluation_results(source: Path, destination: Path) -> None:
+    """Merge newly evaluated rows without duplicating an existing metric key."""
+    with source.open(newline="", encoding="utf-8") as f:
+        source_reader = csv.DictReader(f)
+        source_fields = source_reader.fieldnames
+        if not source_fields:
+            raise ValueError(f"Evaluation produced no CSV header: {source}")
+        new_rows = list(source_reader)
+
+    existing_rows = []
+    existing_keys = set()
+    if destination.exists():
+        with destination.open(newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames != source_fields:
+                raise ValueError(
+                    f"Results CSV columns do not match evaluator output: {destination}"
+                )
+            for row in reader:
+                existing_rows.append(row)
+                existing_keys.add(_evaluation_row_key(row))
+
+    additions = []
+    for row in new_rows:
+        key = _evaluation_row_key(row)
+        if key not in existing_keys:
+            additions.append(row)
+            existing_keys.add(key)
+    if not additions:
+        return
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        newline="",
+        encoding="utf-8",
+        dir=destination.parent,
+        delete=False,
+    ) as f:
+        temporary_path = Path(f.name)
+        writer = csv.DictWriter(f, fieldnames=source_fields)
+        writer.writeheader()
+        writer.writerows(existing_rows)
+        writer.writerows(additions)
+    temporary_path.replace(destination)
+
+
+def _evaluation_row_key(row: dict) -> tuple:
+    """Build the stable identity for one metrics CSV row."""
+    return (
+        row.get("team"),
+        row.get("variant"),
+        row.get("dataset"),
+        int(row["epoch"]),
+        float(row["sigma"]),
+        float(row["tau"]),
+    )
 
 
 def run_evaluation(
@@ -113,6 +225,7 @@ def run_evaluation(
         raise FileNotFoundError(f"No gold files found in {gold_dir}")
 
     with tempfile.TemporaryDirectory(prefix="shapestream_eval_") as eval_dir:
+        eval_results = Path(eval_dir) / "results.csv"
         for gold in gold_files:
             epoch = int(gold.stem.removeprefix("epoch"))
             predicted = pred / f"epoch{epoch}.json"
@@ -139,12 +252,13 @@ def run_evaluation(
                 sys.executable, "-m", "shapestream.evaluate",
                 "--gold", str(gold),
                 "--pred", str(eval_prediction),
-                "--results", str(results_csv),
+                "--results", str(eval_results),
             ]
             if run_info.exists():
                 cmd.extend(["--run-info", str(run_info)])
             cwd = str(Path(kit_dir).resolve()) if kit_dir else None
             subprocess.run(cmd, check=True, cwd=cwd)
+        _merge_evaluation_results(eval_results, Path(results_csv))
 
 
 def run_engine_command(
@@ -240,13 +354,31 @@ def main() -> None:
     pred_root = Path(args.pred_root).resolve()
     for dataset in args.datasets:
         data_dir = kit / "data" / dataset
+        gold_dir = data_dir / "gold"
+        gold_epochs = sorted(
+            int(path.stem.removeprefix("epoch"))
+            for path in gold_dir.glob("epoch*.json")
+        )
+        if args.epochs is not None:
+            missing_gold = sorted(set(args.epochs) - set(gold_epochs))
+            if missing_gold:
+                raise FileNotFoundError(
+                    f"Gold files missing for {dataset} epochs {missing_gold} "
+                    f"under {gold_dir}"
+                )
+            gold_epochs = [epoch for epoch in gold_epochs if epoch in args.epochs]
+        if not gold_epochs:
+            raise FileNotFoundError(f"No gold files found in {gold_dir}")
+
         for variant, strategy, hll, cm in parameter_grid():
             for run in range(1, args.runs + 1):
                 variant_name = config_variant(variant, strategy, hll, cm)
+                result_variant = f"{variant_name}-run{run}"
                 pred_dir = prediction_run_dir(
                     pred_root, dataset, variant_name, run
                 )
-                if args.runner_command:
+                complete_predictions = predictions_complete(pred_dir, gold_epochs)
+                if args.runner_command and not complete_predictions:
                     run_engine_command(
                         args.runner_command,
                         kit_dir=kit,
@@ -259,6 +391,26 @@ def main() -> None:
                         cm=cm,
                         run=run,
                     )
+                elif args.runner_command:
+                    print(
+                        f"Skipping completed engine run: {dataset}/{variant_name}/run_{run}"
+                    )
+
+                completed_epochs = evaluated_epochs(
+                    results, dataset, result_variant, gold_epochs
+                )
+                pending_epochs = [
+                    epoch for epoch in gold_epochs if epoch not in completed_epochs
+                ]
+                if pending_epochs:
+                    run_evaluation(
+                        str(data_dir), str(pred_dir), str(results),
+                        pending_epochs, str(kit), result_variant,
+                    )
+                else:
+                    print(
+                        f"Skipping completed evaluation: {dataset}/{result_variant}"
+                    )
                 metadata = {
                     "dataset": dataset,
                     "variant": variant_name,
@@ -270,10 +422,6 @@ def main() -> None:
                     "spark_settings": SPARK_SETTINGS,
                     **machine_specs(),
                 }
-                run_evaluation(
-                    str(data_dir), str(pred_dir), str(results),
-                    args.epochs, str(kit), f"{variant_name}-run{run}",
-                )
                 append_run_metadata(str(results), metadata)
 
 
