@@ -7,7 +7,7 @@ No external fixtures or datasets required.
 import os
 from itertools import product
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from pyspark.sql import SparkSession
 
@@ -16,22 +16,41 @@ from shapestream.common import RDF_TYPE, UNTYPED, BNODE, IRI_ANY, XSD_STRING
 
 
 NS = "urn:membership-test:"
-A, B, C, D, X, Y, E = (NS + name for name in ("alice", "bob", "carol", "dave", "org", "unknown", "excluded"))
-PERSON, AGENT, ORG, HIDDEN, MISSING = (NS + name for name in ("Person", "Agent", "Org", "Hidden", "Missing"))
-KNOWS, NAME, TAG, PRIVATE = (NS + name for name in ("knows", "name", "tag", "private"))
+
+A, B, C, D, X, Y, E = (
+    NS + name for name in
+    ("alice", "bob", "carol", "dave", "org", "unknown", "excluded")
+)
+
+PERSON, AGENT, ORG, HIDDEN, MISSING = (
+    NS + name for name in
+    ("Person", "Agent", "Org", "Hidden", "Missing")
+)
+
+KNOWS, NAME, TAG, PRIVATE = (
+    NS + name for name in
+    ("knows", "name", "tag", "private")
+)
+
 INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
 EXCLUDED_DT = NS + "excludedDatatype"
 
-# Event columns consumed by SparkState.apply_batch().
-EVENT_SCHEMA = "seq long, epoch int, op string, s string, p string, o string, okind string, dt string, lang string"
+EVENT_SCHEMA = (
+    "seq long, epoch int, op string, "
+    "s string, p string, o string, "
+    "okind string, dt string, lang string"
+)
 
 
 def event(op, s, p, o, okind="iri", dt=None, lang=None):
     return (op, s, p, o, okind, dt, lang)
 
 
-# The test graph evolves over five epochs. Y has no outgoing triples or type.
-# D is a typed-only entity; E and PRIVATE are deliberately not requested.
+# The test graph evolves over five epochs.
+# Y has no outgoing triples or type.
+# D is a typed-only entity.
+# E and PRIVATE are deliberately not requested.
+
 EPOCHS = [
     [
         event("+", A, RDF_TYPE, PERSON),
@@ -73,69 +92,122 @@ EPOCHS = [
     ],
 ]
 
-# Expected memberships, manually specified independently of SparkState.
-# Each mapping has a requested key and the subjects that belong to it.
-# Empty groups are omitted; the equality check also rejects extra groups.
+
+# Expected memberships, manually specified independently
+# of the SparkState implementation.
+
 EXPECTED = [
-    {  # Epoch 0: initial graph
-        "class": {(PERSON,): (A, B), (AGENT,): (D,), (ORG,): (X,), (UNTYPED,): (C,)},
+    {
+        # Epoch 0: initial graph
+        "class": {
+            (PERSON,): (A, B),
+            (AGENT,): (D,),
+            (ORG,): (X,),
+            (UNTYPED,): (C,),
+        },
         "property": {
-            (PERSON, KNOWS): (A,), (PERSON, NAME): (A, B),
-            (UNTYPED, NAME): (C,), (UNTYPED, KNOWS): (C,),
+            (PERSON, KNOWS): (A,),
+            (PERSON, NAME): (A, B),
+            (UNTYPED, NAME): (C,),
+            (UNTYPED, KNOWS): (C,),
         },
         "constraint": {
-            (PERSON, KNOWS, PERSON): (A,), (PERSON, KNOWS, IRI_ANY): (A,),
+            (PERSON, KNOWS, PERSON): (A,),
+            (PERSON, KNOWS, IRI_ANY): (A,),
             (PERSON, NAME, XSD_STRING): (A, B),
-            (UNTYPED, NAME, XSD_STRING): (C,), (UNTYPED, KNOWS, ORG): (C,),
+            (UNTYPED, NAME, XSD_STRING): (C,),
+            (UNTYPED, KNOWS, ORG): (C,),
         },
     },
-    {  # Epoch 1: insertions
-        "class": {(PERSON,): (A, B), (AGENT,): (D,), (ORG,): (X,), (UNTYPED,): (C,)},
+    {
+        # Epoch 1: insertions
+        "class": {
+            (PERSON,): (A, B),
+            (AGENT,): (D,),
+            (ORG,): (X,),
+            (UNTYPED,): (C,),
+        },
         "property": {
-            (PERSON, KNOWS): (A, B), (PERSON, NAME): (A, B),
-            (UNTYPED, NAME): (C,), (UNTYPED, KNOWS): (C,), (UNTYPED, TAG): (C,),
+            (PERSON, KNOWS): (A, B),
+            (PERSON, NAME): (A, B),
+            (UNTYPED, NAME): (C,),
+            (UNTYPED, KNOWS): (C,),
+            (UNTYPED, TAG): (C,),
         },
         "constraint": {
-            (PERSON, KNOWS, PERSON): (A,), (PERSON, KNOWS, IRI_ANY): (A, B),
-            (PERSON, NAME, XSD_STRING): (A, B), (PERSON, NAME, INTEGER): (B,),
-            (UNTYPED, NAME, XSD_STRING): (C,), (UNTYPED, KNOWS, ORG): (C,),
+            (PERSON, KNOWS, PERSON): (A,),
+            (PERSON, KNOWS, IRI_ANY): (A, B),
+            (PERSON, NAME, XSD_STRING): (A, B),
+            (PERSON, NAME, INTEGER): (B,),
+            (UNTYPED, NAME, XSD_STRING): (C,),
+            (UNTYPED, KNOWS, ORG): (C,),
             (UNTYPED, TAG, BNODE): (C,),
         },
     },
-    {  # Epoch 2: deletions; A still has one string name and still knows B
-        "class": {(PERSON,): (A, B), (AGENT,): (D,), (ORG,): (X,), (UNTYPED,): (C,)},
+    {
+        # Epoch 2: deletions
+        "class": {
+            (PERSON,): (A, B),
+            (AGENT,): (D,),
+            (ORG,): (X,),
+            (UNTYPED,): (C,),
+        },
         "property": {
-            (PERSON, KNOWS): (A,), (PERSON, NAME): (A, B),
-            (UNTYPED, KNOWS): (C,), (UNTYPED, TAG): (C,),
+            (PERSON, KNOWS): (A,),
+            (PERSON, NAME): (A, B),
+            (UNTYPED, KNOWS): (C,),
+            (UNTYPED, TAG): (C,),
         },
         "constraint": {
-            (PERSON, KNOWS, PERSON): (A,), (PERSON, NAME, XSD_STRING): (A, B),
-            (PERSON, NAME, INTEGER): (B,), (UNTYPED, KNOWS, ORG): (C,),
+            (PERSON, KNOWS, PERSON): (A,),
+            (PERSON, NAME, XSD_STRING): (A, B),
+            (PERSON, NAME, INTEGER): (B,),
+            (UNTYPED, KNOWS, ORG): (C,),
             (UNTYPED, TAG, BNODE): (C,),
         },
     },
-    {  # Epoch 3: B changes class; C gains its first type
-        "class": {(PERSON,): (A, C), (AGENT,): (B, D), (ORG,): (X,)},
+    {
+        # Epoch 3: subject type changes
+        "class": {
+            (PERSON,): (A, C),
+            (AGENT,): (B, D),
+            (ORG,): (X,),
+        },
         "property": {
-            (PERSON, KNOWS): (A, C), (PERSON, NAME): (A,),
-            (PERSON, TAG): (C,), (AGENT, NAME): (B,),
+            (PERSON, KNOWS): (A, C),
+            (PERSON, NAME): (A,),
+            (PERSON, TAG): (C,),
+            (AGENT, NAME): (B,),
         },
         "constraint": {
-            (PERSON, KNOWS, AGENT): (A,), (PERSON, KNOWS, ORG): (C,),
-            (PERSON, NAME, XSD_STRING): (A,), (PERSON, TAG, BNODE): (C,),
-            (AGENT, NAME, XSD_STRING): (B,), (AGENT, NAME, INTEGER): (B,),
+            (PERSON, KNOWS, AGENT): (A,),
+            (PERSON, KNOWS, ORG): (C,),
+            (PERSON, NAME, XSD_STRING): (A,),
+            (PERSON, TAG, BNODE): (C,),
+            (AGENT, NAME, XSD_STRING): (B,),
+            (AGENT, NAME, INTEGER): (B,),
         },
     },
-    {  # Epoch 4: object types change without editing the referencing triples
-        "class": {(PERSON,): (A, C), (AGENT,): (D, X), (UNTYPED,): (B,)},
+    {
+        # Epoch 4: object type changes
+        "class": {
+            (PERSON,): (A, C),
+            (AGENT,): (D, X),
+            (UNTYPED,): (B,),
+        },
         "property": {
-            (PERSON, KNOWS): (A, C), (PERSON, NAME): (A,),
-            (PERSON, TAG): (C,), (UNTYPED, NAME): (B,),
+            (PERSON, KNOWS): (A, C),
+            (PERSON, NAME): (A,),
+            (PERSON, TAG): (C,),
+            (UNTYPED, NAME): (B,),
         },
         "constraint": {
-            (PERSON, KNOWS, IRI_ANY): (A,), (PERSON, KNOWS, AGENT): (C,),
-            (PERSON, NAME, XSD_STRING): (A,), (PERSON, TAG, BNODE): (C,),
-            (UNTYPED, NAME, XSD_STRING): (B,), (UNTYPED, NAME, INTEGER): (B,),
+            (PERSON, KNOWS, IRI_ANY): (A,),
+            (PERSON, KNOWS, AGENT): (C,),
+            (PERSON, NAME, XSD_STRING): (A,),
+            (PERSON, TAG, BNODE): (C,),
+            (UNTYPED, NAME, XSD_STRING): (B,),
+            (UNTYPED, NAME, INTEGER): (B,),
         },
     },
 ]
@@ -149,11 +221,17 @@ def test_active_memberships():
         .config("spark.ui.enabled", "false")
         .getOrCreate()
     )
+
     spark.sparkContext.setLogLevel("WARN")
 
     classes = (PERSON, AGENT, ORG, UNTYPED, MISSING)
     properties = (KNOWS, NAME, TAG)
-    value_types = (PERSON, AGENT, ORG, IRI_ANY, XSD_STRING, INTEGER, BNODE)
+
+    value_types = (
+        PERSON, AGENT, ORG,
+        IRI_ANY, XSD_STRING, INTEGER, BNODE
+    )
+
     requests = {
         "class": ("cls",),
         "property": ("cls", "p"),
@@ -162,43 +240,139 @@ def test_active_memberships():
 
     try:
         keys = {
-            "class": spark.createDataFrame([(c,) for c in classes], "cls string"),
-            "property": spark.createDataFrame(list(product(classes, properties)), "cls string, p string"),
-            "constraint": spark.createDataFrame(list(product(classes, properties, value_types)), "cls string, p string, vtype string"),
+            "class": spark.createDataFrame(
+                [(c,) for c in classes],
+                "cls string"
+            ),
+            "property": spark.createDataFrame(
+                list(product(classes, properties)),
+                "cls string, p string"
+            ),
+            "constraint": spark.createDataFrame(
+                list(product(classes, properties, value_types)),
+                "cls string, p string, vtype string"
+            ),
         }
+
         passed = 0
         seq = 0
-        with TemporaryDirectory(prefix="membership-test-") as state_dir, patch.dict(
-            os.environ, {"SHAPESTREAM_GRAPH_VIRTUAL_REVERSE": "0", "SHAPESTREAM_GRAPH_REPARTITION": "0", "SHAPESTREAM_GRAPH_COMPRESSION": "snappy"}
+
+        with TemporaryDirectory(
+            prefix="membership-test-"
+        ) as state_dir, patch.dict(
+            os.environ,
+            {
+                "SHAPESTREAM_GRAPH_REPARTITION": "0",
+                "SHAPESTREAM_GRAPH_COMPRESSION": "snappy",
+            }
         ):
-            state = SparkState(spark, state_dir=state_dir, num_buckets=4)
+            state = SparkState(
+                spark,
+                state_dir=state_dir,
+                num_buckets=4
+            )
+
             for epoch, changes in enumerate(EPOCHS):
-                rows = [(seq + i, epoch, *change) for i, change in enumerate(changes)]
+                rows = [
+                    (seq + i, epoch, *change)
+                    for i, change in enumerate(changes)
+                ]
+
                 seq += len(changes)
-                state.apply_batch(spark.createDataFrame(rows, EVENT_SCHEMA))
+
+                state.apply_batch(
+                    spark.createDataFrame(rows, EVENT_SCHEMA)
+                )
 
                 for kind, key_columns in requests.items():
                     columns = (*key_columns, "s")
+
                     expected = {
                         (*key, subject)
-                        for key, subjects in EXPECTED[epoch][kind].items()
+                        for key, subjects
+                        in EXPECTED[epoch][kind].items()
                         for subject in subjects
                     }
-                    result = state.get_active_memberships(kind, keys[kind])
-                    actual_rows = [tuple(row[c] for c in columns) for row in result.collect()]
-                    actual = set(actual_rows)
-                    assert actual == expected and len(actual_rows) == len(actual), (
-                        f"Epoch {epoch}, {kind}: missing={expected - actual}, "
-                        f"unexpected={actual - expected}, duplicates={len(actual_rows) - len(actual)}"
-                    )
-                    passed += 1
-                    print(f"[OK] Epoch {epoch}: {kind} ({len(actual)} memberships)", flush=True)
 
-                # The test does not consume before/after slices, so obsolete
-                # bucket versions can be deleted after the checks.
+                    result = state.get_active_memberships(
+                        kind, keys[kind]
+                    )
+
+                    actual_rows = [
+                        tuple(row[c] for c in columns)
+                        for row in result.collect()
+                    ]
+
+                    actual = set(actual_rows)
+
+                    assert (
+                        actual == expected
+                        and len(actual_rows) == len(actual)
+                    ), (
+                        f"Epoch {epoch}, {kind}: "
+                        f"missing={expected - actual}, "
+                        f"unexpected={actual - expected}, "
+                        f"duplicates={len(actual_rows) - len(actual)}"
+                    )
+
+                    passed += 1
+
+                    print(
+                        f"[OK] Epoch {epoch}: {kind} "
+                        f"({len(actual)} memberships)",
+                        flush=True
+                    )
+
                 state.cleanup()
 
-        print(f"[OK] {passed}/15 membership checks passed", flush=True)
+            # Typed-only class retrieval must not access
+            # the data_triples table.
+            # At epoch 4, only A and C belong to PERSON.
+
+            typed_keys = spark.createDataFrame(
+                [(PERSON,)], "cls string"
+            )
+
+            with patch.object(
+                SparkState,
+                "data_triples",
+                new_callable=PropertyMock,
+                side_effect=AssertionError(
+                    "Unexpected data_triples access"
+                ),
+            ):
+                result = state.get_active_memberships(
+                    "class", typed_keys
+                )
+
+                actual_rows = [
+                    (r.cls, r.s)
+                    for r in result.collect()
+                ]
+
+                assert set(actual_rows) == {
+                    (PERSON, A),
+                    (PERSON, C)
+                }
+
+                assert len(actual_rows) == 2, (
+                    "Duplicate typed memberships"
+                )
+
+            print(
+                "[OK] Typed-only class retrieval skips data_triples",
+                flush=True
+            )
+
+        assert passed == 15
+
+        print(
+            f"[OK] {passed}/15 membership checks passed",
+            flush=True
+        )
+
+        print("[OK] 16/16 total checks passed", flush=True)
+
     finally:
         spark.stop()
 

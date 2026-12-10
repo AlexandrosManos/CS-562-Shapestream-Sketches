@@ -87,21 +87,74 @@ class SparkState:
 
     def get_active_memberships(self, kind: str, keys_df: DataFrame) -> DataFrame:
         if kind == "class":
-            return (self._get_class_memberships().join(keys_df.select("cls"), on="cls", how="left_semi").select("cls", "s").distinct())
+            return (
+                self._get_class_memberships(keys_df)
+                .select("cls", "s")
+                .distinct()
+            )
 
         if kind == "property":
-            return (self._get_class_memberships().join(self.data_triples.select("s", "p").distinct(), on="s", how="inner").join(keys_df.select("cls", "p"), on=["cls", "p"], how="left_semi").select("cls", "p", "s").distinct())
+            return (
+                self._get_class_memberships(keys_df)
+                .join(
+                    self.data_triples.select("s", "p").distinct(),
+                    on="s",
+                    how="inner"
+                )
+                .join(
+                    keys_df.select("cls", "p"),
+                    on=["cls", "p"],
+                    how="left_semi"
+                )
+                .select("cls", "p", "s")
+                .distinct()
+            )
 
         if kind == "constraint":
-            obj_types = self.entity_types.select(F.col("s").alias("o"), F.col("cls").alias("otype")).distinct()
-            data = self.data_triples.join(obj_types, on="o", how="left")
-            vtype = F.when(F.col("okind") == "literal", F.coalesce("dt", F.lit(XSD_STRING))).when(F.col("okind") == "bnode", F.lit(BNODE)).otherwise(F.coalesce("otype", F.lit(IRI_ANY)))
-            vt = data.select("s", "p", vtype.alias("vtype")).distinct()
+            obj_types = (
+                self.entity_types
+                .select(
+                    F.col("s").alias("o"),
+                    F.col("cls").alias("otype")
+                )
+                .distinct()
+            )
 
-            return self._get_class_memberships().join(vt, on="s", how="inner").join(keys_df.select("cls", "p", "vtype"), on=["cls", "p", "vtype"], how="left_semi").select("cls", "p", "vtype", "s").distinct()
+            data = self.data_triples.join(
+                obj_types, on="o", how="left"
+            )
+
+            vtype = (
+                F.when(
+                    F.col("okind") == "literal",
+                    F.coalesce("dt", F.lit(XSD_STRING))
+                )
+                .when(
+                    F.col("okind") == "bnode",
+                    F.lit(BNODE)
+                )
+                .otherwise(
+                    F.coalesce("otype", F.lit(IRI_ANY))
+                )
+            )
+
+            vt = data.select(
+                "s", "p", vtype.alias("vtype")
+            ).distinct()
+
+            return (
+                self._get_class_memberships(keys_df)
+                .join(vt, on="s", how="inner")
+                .join(
+                    keys_df.select("cls", "p", "vtype"),
+                    on=["cls", "p", "vtype"],
+                    how="left_semi"
+                )
+                .select("cls", "p", "vtype", "s")
+                .distinct()
+            )
 
         raise ValueError(f"Invalid membership kind: {kind}")
-
     
     def apply_batch(self, batch_df:DataFrame) -> tuple[TouchedSlice, TouchedSlice]:
         # i find same triples to keep the latest change 
@@ -203,8 +256,26 @@ class SparkState:
     ###################
     # psilo prive
     ##################
-    def _get_class_memberships(self) -> DataFrame:
-        types = self.entity_types.select("s", "cls").distinct()
+    def _get_class_memberships(self, keys_df: DataFrame) -> DataFrame:
+        requested_classes = keys_df.select("cls").distinct()
+
+        types = self.entity_types.select("s", "cls")
+
+        typed = (
+            types
+            .join(requested_classes, on="cls", how="left_semi")
+            .distinct()
+        )
+
+        needs_untyped = (
+            requested_classes
+            .filter(F.col("cls") == UNTYPED)
+            .limit(1)
+            .count() > 0
+        )
+
+        if not needs_untyped:
+            return typed
 
         subjects = self.data_triples.select("s").distinct()
 
@@ -214,7 +285,7 @@ class SparkState:
             .withColumn("cls", F.lit(UNTYPED))
         )
 
-        return types.unionByName(untyped)
+        return typed.unionByName(untyped)
 
     
     def _bucket_expr(self, col):
