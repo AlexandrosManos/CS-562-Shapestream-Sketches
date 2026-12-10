@@ -29,7 +29,6 @@ class SparkState:
         self.num_buckets = num_buckets
         self._compression = os.environ.get("SHAPESTREAM_GRAPH_COMPRESSION")
         self._repartition = os.environ.get("SHAPESTREAM_GRAPH_REPARTITION", "0") == "1"
-        self._virtual_reverse = os.environ.get("SHAPESTREAM_GRAPH_VIRTUAL_REVERSE", "0") == "1"
 
         self.bucket_paths = {
             "entity_types": {},
@@ -61,9 +60,7 @@ class SparkState:
         self.reverse_refs_schema = StructType([
                                         StructField("o", StringType(), False),
                                         StructField("s", StringType(), False),
-                                        StructField("p", StringType(), False),
-                                        StructField("dt", StringType(), True),
-                                        StructField("lang", StringType(), True)
+                                        StructField("p", StringType(), False)
         ])
 
         
@@ -85,10 +82,8 @@ class SparkState:
 
     @property
     def reverse_refs(self) -> DataFrame:
-        if self._virtual_reverse:
-            return self.data_triples.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
-
         return self._read_buckets("reverse_refs", self.bucket_paths["reverse_refs"].keys(), self.reverse_refs_schema)
+
 
     def get_active_memberships(self, kind: str, keys_df: DataFrame) -> DataFrame:
         if kind == "class":
@@ -109,7 +104,6 @@ class SparkState:
 
     
     def apply_batch(self, batch_df:DataFrame) -> tuple[TouchedSlice, TouchedSlice]:
-
         # i find same triples to keep the latest change 
         latest_win = Window.partitionBy("s", "p", "o", "okind", "dt", "lang").orderBy(F.col("seq").desc())
         latest_events = batch_df.withColumn("rn", F.row_number().over(latest_win)).filter(F.col("rn") == 1).drop("rn")
@@ -126,10 +120,7 @@ class SparkState:
             # i have both direct and indirect changes on the graph after getting the info from the batch
             direct_sub = latest_events.select("s").distinct()
 
-            if self._virtual_reverse and type_s_buckets:
-                reverse_subset = self.reverse_refs
-            else:
-                reverse_subset = self._read_buckets("reverse_refs", type_s_buckets, self.reverse_refs_schema)
+            reverse_subset = self._read_buckets("reverse_refs", type_s_buckets, self.reverse_refs_schema)
 
             indir_sub = reverse_subset.join(type_events, reverse_subset["o"] == type_events["s"], how="inner").select(reverse_subset["s"]).distinct()
             touched = direct_sub.union(indir_sub).distinct()
@@ -158,10 +149,10 @@ class SparkState:
             triple_add = triple_events.filter(triple_events["op"] == "+").select(F.col("s"), F.col("p"), F.col("o"), F.col("okind"), F.col("dt"), F.col("lang"))
             triple_del = triple_events.filter(triple_events["op"] == "-").select(F.col("s"), F.col("p"), F.col("o"), F.col("okind"), F.col("dt"), F.col("lang"))
 
-            if not self._virtual_reverse:
-                reverse_add = triple_add.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
-                reverse_del = triple_del.filter(F.col("okind") == "iri").select("o", "s", "p", "dt", "lang")
-                self._update_buckets("reverse_refs", "o", triple_o_buckets, reverse_add, reverse_del, self.reverse_refs_schema)
+
+            reverse_add = triple_add.filter(F.col("okind") == "iri").select("o", "s", "p")
+            reverse_del = triple_del.filter(F.col("okind") == "iri").select("o", "s", "p")
+            self._update_buckets("reverse_refs", "o", triple_o_buckets, reverse_add, reverse_del, self.reverse_refs_schema)
 
             self._update_buckets(
                 "data_triples",
@@ -341,4 +332,3 @@ class SparkState:
             for file in Path(path).rglob("*.parquet")
             if file.is_file()
         )
-    
