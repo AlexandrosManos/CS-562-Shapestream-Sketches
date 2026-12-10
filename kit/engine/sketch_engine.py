@@ -53,8 +53,9 @@ class SketchEngine:
 
         try:
             before, after = self.state.apply_batch(batch_df)
-            for row in sketch_deltas(before, after, self.hll.p).toLocalIterator():
-                self._apply_delta(row)
+            with sketch_deltas(before, after, self.hll.p) as deltas:
+                for row in deltas.toLocalIterator():
+                    self._apply_delta(row)
             # The lazy delta query still needs both versions of the Parquet buckets.
             self.state.cleanup()
         except Exception:

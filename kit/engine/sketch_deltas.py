@@ -1,5 +1,7 @@
 """Build transient signed updates in Spark before sending compact bins to the driver."""
 
+from contextlib import contextmanager
+
 from pyspark.sql import DataFrame, functions as F
 
 from .contracts import TouchedSlice
@@ -16,16 +18,25 @@ def subject_bin(precision: int):
     return find_bin
 
 
-def _contributions(slice_data: TouchedSlice, sign: int) -> DataFrame:
-    data = slice_data.data_df.select("s", "p", *VALUE_COLUMNS).distinct()
-    classes = class_memberships(slice_data.types_df, data)
+def _contributions(slice_data: TouchedSlice, sign: int, cached: list) -> DataFrame:
+    # Materialize each input once, so the branches below don't rescan and broadcast entity_types together.
+    def keep(frame):
+        frame = frame.persist()
+        frame.count()
+        cached.append(frame)
+        return frame
+
+    data = keep(slice_data.data_df.select("s", "p", *VALUE_COLUMNS).distinct())
+    types = keep(slice_data.types_df)
+    obj_types = keep(slice_data.obj_types_df)
+    classes = keep(class_memberships(types, data))
     class_values = data.join(classes, "s")
     per_subject = (
         data.groupBy("s", "p").count()
         .withColumn("k", F.col("count").cast("string"))
         .join(classes, "s")
     )
-    constraints = resolved_value_types(data, slice_data.obj_types_df).join(classes, "s")
+    constraints = resolved_value_types(data, obj_types).join(classes, "s")
 
     def rows(frame, family, columns, membership=False):
         return frame.select(
@@ -46,8 +57,18 @@ def _contributions(slice_data: TouchedSlice, sign: int) -> DataFrame:
     return contributions
 
 
-def sketch_deltas(before: TouchedSlice, after: TouchedSlice, precision: int) -> DataFrame:
-    contributions = _contributions(before, -1).unionByName(_contributions(after, 1))
+@contextmanager
+def sketch_deltas(before: TouchedSlice, after: TouchedSlice, precision: int):
+    cached = []
+    try:
+        yield _deltas(before, after, precision, cached)
+    finally:
+        for frame in cached:
+            frame.unpersist()
+
+
+def _deltas(before: TouchedSlice, after: TouchedSlice, precision: int, cached: list) -> DataFrame:
+    contributions = _contributions(before, -1, cached).unionByName(_contributions(after, 1, cached))
     # Memberships cancel by subject before hashing. Frequency contributions cancel by key.
     deltas = (
         contributions.groupBy("family", "key", "subject")

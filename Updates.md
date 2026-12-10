@@ -8,7 +8,11 @@ The streaming runner can select `SketchEngine` with `--engine sketch`. It defaul
 - **`epoch_merge`.** Additions go into pending HLLs. Removals mark groups for repair. At epoch end, clean groups merge their pending registers, and Spark rebuilds dirty groups from their current members. Empty groups are retired.
 - **`cm_hash`.** A dedicated signed Count-Min sketch tracks counts per group, register, and rank. The engine reconstructs each HLL from the highest estimated occupied rank in each register. Collisions can keep a departed rank visible while the group still has members.
 - **Frequency and output handling.** Member 3's signed Count-Min sketch (`count_min.py`) supplies independent sketches for raw value frequencies, property multiplicities, and `cm_hash` deletions; `MultiplicitySketch` derives `max_count` from the multiplicity sketch. The engine rounds support estimates and caps constraint support at property support and property support at class size. The engine exposes graph, sketch, and metadata bytes through `state_breakdown()`. The PR #13 runner currently writes total state in MiB to `run_info.json`.
-- **Batch handling.** The engine skips previously processed batch IDs and cleans up old graph files after the Spark delta query finishes. A failed batch requires a fresh engine and stream replay.
+- **Batch handling.** The engine skips previously processed batch IDs and cleans up old graph files after the Spark delta query finishes. A failed batch requires a fresh engine and stream replay. Each slice's inputs are materialized once before the delta query; otherwise every branch rescans and broadcasts the `entity_types` buckets at the same time, which ran out of memory on DBLP at 4g.
+
+## Known limitation: `cm_hash` saturation
+
+The deletion Count-Min is shared by every (group, register, rank) bin and uses the grid width, so it saturates. On toy (p=12, w=4096), about 19k live bins fill 99% of the counters; on DBLP (1%), 2.84M bins fill all 16,384. Collisions keep departed ranks visible, so supports drift upward after deletions and minCount false positives appear. On DBLP epoch 2, support MAPE is 9.4% for `cm_hash` and 1.1% for `epoch_merge`; maxCount stays exact. The 2.84M candidate bins also live in driver Python sets, so real driver memory is higher than the reported `state_mb`. Sizing this sketch independently of the grid width is a team decision.
 
 ## Files changed
 
