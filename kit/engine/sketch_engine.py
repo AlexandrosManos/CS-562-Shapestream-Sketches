@@ -38,6 +38,8 @@ class SketchEngine:
             self.hll = CmHashHLLManager(
                 hll_p, cm_width, cm_depth, deletion_cms_factory=CountMinSketch,
             )
+        # Parquet sizes look far smaller than the in-memory join tables, so Spark broadcasts entity_types.
+        spark.conf.set("spark.sql.sources.fileCompressionFactor", "10")
         self.state = SparkState(spark, state_dir=state_dir)
         self._last_batch_id: int | None = None
         self._failed = False
