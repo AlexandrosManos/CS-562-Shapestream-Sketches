@@ -20,9 +20,11 @@ from scripts_team.run_experiments import (
     config_variant,
     append_run_metadata,
     evaluated_epochs,
+    format_runner_command,
     parameter_grid,
     prediction_run_dir,
     predictions_complete,
+    run_engine_command,
     run_evaluation,
     _merge_evaluation_results,
 )
@@ -70,6 +72,25 @@ class RunExperimentsTests(unittest.TestCase):
             self.assertFalse(predictions_complete(pred_dir, [0, 1]))
             (pred_dir / "epoch1.json").write_text("{}", encoding="utf-8")
             self.assertTrue(predictions_complete(pred_dir, [0, 1]))
+
+    def test_completed_run_is_reused_only_by_the_same_command(self):
+        template = (
+            f"{sys.executable} -c \"import pathlib, sys; "
+            "[pathlib.Path(sys.argv[1], 'epoch%d.json' % k).write_text('x') for k in (0, 1)]\" "
+            "{pred_dir} --source file"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            values = dict(
+                kit_dir=KIT_DIR, data_dir=Path(temp_dir), pred_dir=Path(temp_dir) / "run_1",
+                dataset="toy", variant="exact", strategy=None, hll={}, cm={}, run=1,
+            )
+            file_command = format_runner_command(template, **values)
+            kafka_command = format_runner_command(template.replace("file", "kafka"), **values)
+            self.assertFalse(predictions_complete(values["pred_dir"], [0, 1], file_command))
+
+            run_engine_command(template, **values)
+            self.assertTrue(predictions_complete(values["pred_dir"], [0, 1], file_command))
+            self.assertFalse(predictions_complete(values["pred_dir"], [0, 1], kafka_command))
 
     def test_evaluated_epochs_requires_all_threshold_rows(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -22,6 +22,7 @@ TEAM = "A1"
 RUNS_PER_CONFIG = 3
 SPARK_SETTINGS = {"spark.sql.shuffle.partitions": "8"}
 EVALUATION_THRESHOLDS = ((1.0, 0.0), (10.0, 0.1), (50.0, 0.25))
+RUNNER_COMMAND_FILE = "runner_command.json"
 DELETION_STRATEGIES = {
     "s1": "per-epoch HLL merge",
     "s2": "Count-Min over entity hashes",
@@ -100,12 +101,17 @@ def prediction_run_dir(
     return pred_root / dataset / variant_name / f"run_{run}"
 
 
-def predictions_complete(pred_dir: str | Path, epochs: list[int]) -> bool:
-    """Return whether the prediction directory has every requested epoch file."""
+def predictions_complete(
+    pred_dir: str | Path, epochs: list[int], command: list[str] | None = None
+) -> bool:
+    """Return whether every requested epoch file exists and, if given, was written by command."""
     pred = Path(pred_dir)
-    return bool(epochs) and all(
-        (pred / f"epoch{epoch}.json").is_file() for epoch in epochs
-    )
+    if not epochs or not all((pred / f"epoch{epoch}.json").is_file() for epoch in epochs):
+        return False
+    if command is None:
+        return True
+    marker = pred / RUNNER_COMMAND_FILE
+    return marker.is_file() and json.loads(marker.read_text(encoding="utf-8")) == command
 
 
 def evaluated_epochs(
@@ -261,7 +267,17 @@ def run_evaluation(
         _merge_evaluation_results(eval_results, Path(results_csv))
 
 
-def run_engine_command(
+def run_engine_command(template: str, *, pred_dir: Path, kit_dir: Path, **values) -> None:
+    """Run a supplied engine command and record it next to its predictions."""
+    command = format_runner_command(template, pred_dir=pred_dir, kit_dir=kit_dir, **values)
+    pred_dir.mkdir(parents=True, exist_ok=True)
+    marker = pred_dir / RUNNER_COMMAND_FILE
+    marker.unlink(missing_ok=True)
+    subprocess.run(command, check=True, cwd=kit_dir)
+    marker.write_text(json.dumps(command) + "\n", encoding="utf-8")
+
+
+def format_runner_command(
     template: str,
     *,
     kit_dir: Path,
@@ -273,8 +289,8 @@ def run_engine_command(
     hll: dict,
     cm: dict,
     run: int,
-) -> None:
-    """Run a supplied engine command with experiment-specific placeholders."""
+) -> list[str]:
+    """Fill the engine command template with experiment-specific placeholders."""
     command = shlex.split(template)
     if not command:
         raise ValueError("--runner-command cannot be empty")
@@ -291,11 +307,9 @@ def run_engine_command(
         "spark_settings": json.dumps(SPARK_SETTINGS, sort_keys=True),
     }
     try:
-        command = [part.format_map(values) for part in command]
+        return [part.format_map(values) for part in command]
     except KeyError as exc:
         raise ValueError(f"Unknown --runner-command placeholder: {exc.args[0]}") from exc
-    pred_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run(command, check=True, cwd=kit_dir)
 
 
 def main() -> None:
@@ -377,21 +391,17 @@ def main() -> None:
                 pred_dir = prediction_run_dir(
                     pred_root, dataset, variant_name, run
                 )
-                complete_predictions = predictions_complete(pred_dir, gold_epochs)
-                if args.runner_command and not complete_predictions:
-                    run_engine_command(
-                        args.runner_command,
-                        kit_dir=kit,
-                        data_dir=data_dir,
-                        pred_dir=pred_dir,
-                        dataset=dataset,
-                        variant=variant_name,
-                        strategy=strategy,
-                        hll=hll,
-                        cm=cm,
-                        run=run,
-                    )
-                elif args.runner_command:
+                run_values = dict(
+                    kit_dir=kit, data_dir=data_dir, pred_dir=pred_dir, dataset=dataset,
+                    variant=variant_name, strategy=strategy, hll=hll, cm=cm, run=run,
+                )
+                command = (
+                    format_runner_command(args.runner_command, **run_values)
+                    if args.runner_command else None
+                )
+                if command and not predictions_complete(pred_dir, gold_epochs, command):
+                    run_engine_command(args.runner_command, **run_values)
+                elif command:
                     print(
                         f"Skipping completed engine run: {dataset}/{variant_name}/run_{run}"
                     )
