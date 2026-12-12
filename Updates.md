@@ -12,7 +12,7 @@ The streaming runner can select `SketchEngine` with `--engine sketch`. It defaul
 
 ## Known limitation: `cm_hash` saturation
 
-The deletion Count-Min is shared by every (group, register, rank) bin and uses the grid width, so it saturates. On toy (p=12, w=4096), about 19k live bins fill 99% of the counters; on DBLP (1%), 2.84M bins fill all 16,384. Collisions keep departed ranks visible, so supports drift upward after deletions and minCount false positives appear. On DBLP epoch 2, support MAPE is 9.4% for `cm_hash` and 1.1% for `epoch_merge`; maxCount stays exact. The 2.84M candidate bins also live in driver Python sets, so real driver memory is higher than the reported `state_mb`. Sizing this sketch independently of the grid width is a team decision.
+The deletion Count-Min is shared by every (group, register, rank) bin and uses the grid width, so it saturates. On toy (p=12, w=4096), about 19k live bins fill 99% of the counters; on DBLP (1%), 2.84M bins fill all 16,384. Collisions keep departed ranks visible, so supports drift upward after deletions. On DBLP epoch 2, support MAPE is 9.4% for `cm_hash` and 1.1% for `epoch_merge`; maxCount stays exact. The 2.84M candidate bins live in driver Python sets, which `state_mb` now counts (see below). Sizing this sketch independently of the grid width is a team decision.
 
 ## Spark-side aggregation (performance)
 
@@ -31,6 +31,20 @@ DBLP outputs are identical to the previous engine for both strategies in every e
 | s2 | 98.3 / 23.1 / 18.6 | 49.5 / 18.0 / 15.0 |
 
 The remaining cost is mostly fixed Spark work per epoch (about 8 s graph update and 3.5 s input materialization) and, for s1, the dirty-group rebuild (9-11 s). `scripts_team/profile_sketch_engine.py` measures the phases; `scripts_team/plot_engine_timing.py` draws `results/figures/engine_timing.pdf` from `results/timing/`.
+
+## minCount coverage and s2 driver memory
+
+- **minCount from exact member counts.** `current_stats` used to emit `min_count = 1` whenever the property's HLL estimate equalled the class's. Sets that differ by one entity usually give the same estimate: on DBLP epoch 0, 34,084 of 34,085 articles had `publishedInJournalVolume`, both estimated 34,015, and `to_shacl` exported a false `sh:minCount 1` (4 such properties per epoch). The Spark deltas already give exact `added`/`removed` per group, so both strategies keep an exact member count per class and property group (s2 already had `active_memberships`; s1 now keeps `members`, 8 bytes per group) and emit `min_count = 1` only when count(C, p) == count(C). A covered property then reports the class estimate as its support. `tests/test_min_count_coverage.py` covers the 34,084 / 34,085 case for both strategies.
+- **s2 candidate sets at their driver size.** `CmHashHLLManager.byte_size` counted 3 bytes per candidate bin, a packed size the engine does not use. It now counts each group's Python `set` and its int objects (`sys.getsizeof`); `packed_candidate_bytes()` keeps the packed figure for comparison. Collisions keep deleted bins in these sets, so this part grows with deletions.
+
+| DBLP (p=12, w=4096), epochs 0 / 1 / 2 | before | after |
+| --- | --- | --- |
+| cardinality accuracy, s1 and s2 | 0.987 / 0.988 / 0.988 | 1.0 / 1.0 / 1.0 |
+| false minCount 1, s1 and s2 | 4 / 4 / 4 | 0 / 0 / 0 |
+| s1 `state_mb` | 55.8 / 108.5 / 108.6 | 55.8 / 108.5 / 108.6 |
+| s2 `state_mb` | 61.0 / 113.6 / 113.7 | 239.4 / 295.6 / 296.1 |
+
+F1, support MAPE and maxCount are unchanged in every epoch for both strategies, and toy has F1 1.0, the same support MAPE as before and cardinality accuracy 1.0. The s2 increase is accounting only: about 180 MB of Python sets that were already on the driver.
 
 ## Files changed
 

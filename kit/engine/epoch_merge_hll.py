@@ -14,6 +14,20 @@ class EpochMergeHLLManager:
         self.saved_hlls = {}
         self.pending_hlls: dict[GroupKey, HyperLogLog] = {}
         self.dirty_keys = set()
+        # Exact member counts of class and property groups, from Spark's exact deltas; they verify minCount.
+        self.members: dict[GroupKey, int] = {}
+
+    def count_members(self, key: GroupKey, delta: int) -> None:
+        count = self.members.get(key, 0) + delta
+        if count < 0:
+            raise ValueError(f"Group {key!r} lost more members than it had")
+        if count:
+            self.members[key] = count
+        else:
+            self.members.pop(key, None)
+
+    def memberships(self, key: GroupKey) -> int:
+        return self.members.get(key, 0)
 
     def add_item(self, key: GroupKey, item: str) -> None:
         self.add_bin(key, *register_and_rank(item, self.p))
@@ -72,8 +86,9 @@ class EpochMergeHLLManager:
         return self.saved_hlls.keys() | self.pending_hlls.keys()
 
     def metadata_bytes(self) -> int:
-        # Count each logical key once and one dirty flag per dirty key.
-        return sum(group_key_bytes(key) for key in self.keys() | self.dirty_keys) + len(self.dirty_keys)
+        # Count each logical key once, one dirty flag per dirty key and an 8-byte member count.
+        keys = self.keys() | self.dirty_keys | self.members.keys()
+        return sum(group_key_bytes(key) for key in keys) + len(self.dirty_keys) + 8 * len(self.members)
 
     def estimate(self, key: GroupKey) -> float:
         """Estimate the saved and pending union, provisional for dirty keys."""

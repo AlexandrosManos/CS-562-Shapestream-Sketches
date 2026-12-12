@@ -98,6 +98,8 @@ class SketchEngine:
         if isinstance(self.hll, EpochMergeHLLManager):
             if row.bins_added:
                 self.hll.add_bins(key, row.bins_added)
+            if len(key) < 3 and row.added != row.removed:
+                self.hll.count_members(key, row.added - row.removed)
             if row.removed:
                 self.hll.mark_dirty(key)
         else:
@@ -160,8 +162,12 @@ class SketchEngine:
                 continue
             support = min(count, classes.get(key[0], 0))
             if support:
+                # Equal estimates do not prove that every entity has p; the exact member counts do.
+                covered = self.hll.memberships(key) == self.hll.memberships(key[:1])
+                if covered:
+                    support = classes[key[0]]
                 max_count = self.multiplicity.max_count(*key)
-                properties[key] = (support, int(support == classes[key[0]]), max_count)
+                properties[key] = (support, int(covered), max_count)
         constraints = {}
         for key, count in estimates.items():
             if len(key) == 3 and key[:2] in properties:

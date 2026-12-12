@@ -1,11 +1,16 @@
 """Count-Min repair of HLL registers for Variant A1."""
 
 import json
+import sys
 from dataclasses import dataclass, field
 
 from .hll_sketches import (
     GroupKey, HyperLogLog, decode_bin, encode_bin, group_key_bytes, register_and_rank, validate_precision,
 )
+
+
+# Packed bins are below 2**20, so CPython keeps each candidate as one 28-byte int object.
+_INT_BYTES = sys.getsizeof(1 << 20)
 
 
 @dataclass
@@ -103,6 +108,10 @@ class CmHashHLLManager:
     def keys(self) -> set[GroupKey]:
         return set(self._groups)
 
+    def memberships(self, key: GroupKey) -> int:
+        group = self._groups.get(key)
+        return group.active_memberships if group is not None else 0
+
     def reconstruct_hll(self, key: GroupKey) -> HyperLogLog:
         """Build a fresh HLL from the highest estimated occupied rank per register."""
         hll = HyperLogLog(self.p)
@@ -124,10 +133,18 @@ class CmHashHLLManager:
         return self.reconstruct_hll(key).count()
 
     def byte_size(self) -> int:
-        """Return logical group metadata bytes. Count the CMS arrays separately."""
-        # Each group has a UTF-8 key and an 8-byte membership count. A candidate
-        # needs 2 bytes for its register index and 1 byte for its rank.
+        """Return group metadata bytes as held by the driver. Count the CMS arrays separately."""
+        # Each group has a UTF-8 key and an 8-byte membership count. Candidates are measured as
+        # the Python set and its int objects: collisions keep deleted bins there, so this grows.
         return sum(
-            group_key_bytes(key) + 8 + 3 * len(group.candidates)
+            group_key_bytes(key) + 8 + self.candidate_bytes(group.candidates)
             for key, group in self._groups.items()
         )
+
+    def packed_candidate_bytes(self) -> int:
+        """Candidate bytes if each were packed into 3 bytes (2 for the register, 1 for the rank)."""
+        return 3 * sum(len(group.candidates) for group in self._groups.values())
+
+    @staticmethod
+    def candidate_bytes(candidates: set[int]) -> int:
+        return sys.getsizeof(candidates) + _INT_BYTES * len(candidates)
