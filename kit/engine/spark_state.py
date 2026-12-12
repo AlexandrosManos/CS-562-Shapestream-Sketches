@@ -97,7 +97,7 @@ class SparkState:
             return (
                 self._get_class_memberships(keys_df)
                 .join(
-                    self.data_triples.select("s", "p").distinct(),
+                    self._requested_triples(keys_df).select("s", "p").distinct(),
                     on="s",
                     how="inner"
                 )
@@ -120,7 +120,7 @@ class SparkState:
                 .distinct()
             )
 
-            data = self.data_triples.join(
+            data = self._requested_triples(keys_df).join(
                 obj_types, on="o", how="left"
             )
 
@@ -256,6 +256,10 @@ class SparkState:
     ###################
     # psilo prive
     ##################
+    def _requested_triples(self, keys_df: DataFrame) -> DataFrame:
+        # Drop the other properties before any join; repair runs at every epoch with deletions.
+        return self.data_triples.join(keys_df.select("p").distinct(), on="p", how="left_semi")
+
     def _get_class_memberships(self, keys_df: DataFrame) -> DataFrame:
         requested_classes = keys_df.select("cls").distinct()
 

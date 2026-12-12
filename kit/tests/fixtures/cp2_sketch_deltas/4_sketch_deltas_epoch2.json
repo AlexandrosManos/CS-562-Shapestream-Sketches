@@ -1,0 +1,29 @@
+{
+  "epoch": 2,
+  "class_membership_deltas": [
+    {
+      "cls": "http://example.org/Conference",
+      "s": "http://example.org/v0",
+      "delta": 1
+    }
+  ],
+  "property_membership_deltas": [],
+  "constraint_membership_deltas": [
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/venue",
+      "vtype": "http://example.org/Conference",
+      "s": "http://example.org/paper0",
+      "delta": 1
+    },
+    {
+      "cls": "http://example.org/Article",
+      "p": "http://example.org/venue",
+      "vtype": "urn:shapestream:IRI",
+      "s": "http://example.org/paper0",
+      "delta": -1
+    }
+  ],
+  "multiplicity_deltas": [],
+  "value_frequency_deltas": []
+}

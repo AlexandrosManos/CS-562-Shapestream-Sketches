@@ -4,6 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Protocol, Tuple, Union
 
+DEFAULT_DELETIONS = "epoch_merge"
+DELETION_STRATEGIES = (DEFAULT_DELETIONS, "cm_hash")
+
 try:
     from pyspark.sql import DataFrame
     from pyspark.sql import types as T
