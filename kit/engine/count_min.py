@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import struct
+import sys
 from array import array
 from typing import Dict, Iterable, List, Set, Tuple
 
@@ -120,9 +121,12 @@ class MultiplicitySketch:
         return self.cms.state_bytes()
 
     def metadata_bytes(self) -> int:
-        """Return the candidate bytes, measured like SketchEngine.state_breakdown."""
+        """Return the candidate bytes as held by the driver, like CmHashHLLManager.byte_size.
+
+        Each group counts its UTF-8 key and its Python set with one int object per k.
+        """
         return sum(
-            sum(4 + len(part.encode()) for part in group) + 8 * len(ks)
+            sum(4 + len(part.encode()) for part in group) + sys.getsizeof(ks) + sum(map(sys.getsizeof, ks))
             for group, ks in self.candidates.items()
         )
 
