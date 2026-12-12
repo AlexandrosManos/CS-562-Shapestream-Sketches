@@ -16,9 +16,49 @@ if str(KIT_DIR) not in sys.path:
 
 from engine.exact_agg import ExactAggregator
 from engine.spark_state import SparkState
+from scripts_team.plots import summarize_rows
 from shapestream.common import read_stats, write_stats
 from shapestream.evaluate import evaluate
 from shapestream.spark_io import EVENT_SCHEMA, get_spark
+
+
+class ExperimentSummaryTests(unittest.TestCase):
+    def test_summary_groups_three_run_rows_and_reports_sample_std(self):
+        rows = [
+            {
+                "team": "A1",
+                "dataset": "dblp",
+                "variant": f"exact-run{run}",
+                "epoch": "1",
+                "sigma": "10",
+                "tau": "0.1",
+                "f1": str(f1),
+            }
+            for run, f1 in enumerate((0.8, 0.9, 1.0), start=1)
+        ]
+
+        [summary] = summarize_rows(rows)
+
+        self.assertEqual(summary["variant"], "exact")
+        self.assertEqual(summary["runs"], 3)
+        self.assertAlmostEqual(summary["f1_mean"], 0.9)
+        self.assertAlmostEqual(summary["f1_std"], 0.1)
+
+    def test_summary_rejects_incomplete_replicate_groups(self):
+        rows = [
+            {
+                "dataset": "toy",
+                "variant": f"exact-run{run}",
+                "epoch": "0",
+                "sigma": "10",
+                "tau": "0.1",
+                "f1": "1",
+            }
+            for run in (1, 2)
+        ]
+
+        with self.assertRaisesRegex(ValueError, "Expected 3 runs"):
+            summarize_rows(rows)
 
 
 class HardCaseTests(unittest.TestCase):
