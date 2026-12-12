@@ -39,6 +39,8 @@ def _key(values) -> tuple:
 class TrackedSketchEngine(SketchEngine):
     """SketchEngine that also feeds every value and multiplicity delta to exact counters and to one sketch per width."""
 
+    value_cells = False  # one row per value key, not pre-aggregated Count-Min cells
+
     def __init__(self, spark, widths=WIDTHS, depth=DEPTH, dataset="", check_rebuild=True, **params):
         super().__init__(spark, cm_width=widths[0], cm_depth=depth, **params)
         self.widths, self.depth, self.dataset, self.check_rebuild = widths, depth, dataset, check_rebuild
@@ -72,12 +74,13 @@ class TrackedSketchEngine(SketchEngine):
         for w in self.widths:
             self.multiplicity_sketches[w].retain(self.hll.keys())
             self.rows.append(self._measure(epoch, "value", w, self.value_sketches[w]))
-            row = self._measure(epoch, "multiplicity", w, self.multiplicity_sketches[w].cms)
+            sketch = self.multiplicity_sketches[w]
+            row = self._measure(epoch, "multiplicity", w, sketch.cms, sketch.metadata_bytes())
             row.update(self._max_counts(self.multiplicity_sketches[w]))
             self.rows.append(row)
         print(f"epoch {epoch}: measured {len(self.widths)} widths in {time.perf_counter() - start:.1f}s", flush=True)
 
-    def _measure(self, epoch: int, family: str, width: int, cms: CountMinSketch) -> dict:
+    def _measure(self, epoch: int, family: str, width: int, cms: CountMinSketch, extra_bytes: int = 0) -> dict:
         exact, deleted = self.exact[family], self.deleted[family]
         mass = sum(exact.values())
         if cms.total() != mass:
@@ -100,7 +103,7 @@ class TrackedSketchEngine(SketchEngine):
         top = sorted(live, key=lambda item: -item[1])[:1000]
         row = {
             "dataset": self.dataset, "epoch": epoch, "family": family, "width": width, "depth": self.depth,
-            "state_kb": round(cms.state_bytes() / 1024, 1),
+            "state_kb": round((cms.state_bytes() + extra_bytes) / 1024, 1),
             "keys_live": len(live), "keys_deleted": gone, "mass": mass,
             "bound": round(bound, 2), "delta": round(delta, 4),
             "mean_abs_err": _mean(errs),
@@ -112,8 +115,8 @@ class TrackedSketchEngine(SketchEngine):
             "p99_err": errs[min(len(errs) - 1, int(0.99 * len(errs)))] if errs else 0,
             "max_err": errs[-1] if errs else 0,
             "over_bound_frac": _mean([err > bound for err in errs]),
-            "deleted_touched_mean_abs_err": _mean(touched),
-            "untouched_mean_abs_err": _mean(untouched),
+            "deleted_touched_mean_abs_err": _mean(touched) if touched else "",
+            "untouched_mean_abs_err": _mean(untouched) if untouched else "",
             "phantom_frac": round(len(phantoms) / gone, 4) if gone else "",
             "phantom_mean": _mean(phantoms) if phantoms else 0,
             "matches_rebuild": self._matches_rebuild(family, width, cms) if self.check_rebuild else "",
