@@ -22,6 +22,7 @@ Profiling DBLP (p=12, w=4096, 4g) showed most of the time in shipping deltas to 
 - **HLL memberships.** `register_and_rank` gives the same bins with integer operations (3x faster) and runs in a pandas UDF. Each group arrives as one row of packed `register << 6 | rank` bins: s1 gets the highest added rank per register; s2 gets its deletion Count-Min cell totals plus the added and removed bins, and checks removed bins after the batch's cells are in.
 - **s1 rebuild.** The three per-kind Spark jobs are one unioned job that returns packed registers per group.
 - **s2 statistics.** The HLL rebuild builds each group's JSON key prefix once (`estimate_encoded`), 2.2x faster per candidate.
+- **s2 bins materialized once.** s2 reads the per-(group, bin) frame twice (the group rows and the deletion Count-Min cells). Spark did not reuse that shuffle, so the whole membership pipeline ran twice per batch. This is the likely cause of the s2 heap OOM in DBpedia 5% epoch 2 at 4g (not yet rerun on DBpedia). The frame is now persisted and counted once, like the slice inputs, and unpersisted after the delta query. DBLP s2 outputs are unchanged and epoch 0 is about 6 s faster.
 
 DBLP outputs are identical to the previous engine for both strategies in every epoch; toy s1 is identical. On toy s2 a few supports differ by noise (support MAPE 4.57% -> 4.59% in epoch 1), because removed bins are now checked after the whole batch rather than in Spark's row order. Both strategies now also complete DBLP with a 2g driver.
 

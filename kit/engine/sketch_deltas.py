@@ -48,13 +48,18 @@ def _bin_cells(width: int, depth: int, seed: int):
     return cells
 
 
+def _keep(frame: DataFrame, cached: list) -> DataFrame:
+    """Materialize frame once; sketch_deltas unpersists it after the delta query."""
+    frame = frame.persist()
+    frame.count()
+    cached.append(frame)
+    return frame
+
+
 def _contributions(slice_data: TouchedSlice, sign: int, cached: list) -> dict[str, DataFrame]:
     # Materialize each input once, so the branches below don't rescan and broadcast entity_types together.
     def keep(frame):
-        frame = frame.persist()
-        frame.count()
-        cached.append(frame)
-        return frame
+        return _keep(frame, cached)
 
     data = keep(slice_data.data_df.select("s", "p", *VALUE_COLUMNS).distinct())
     types = keep(slice_data.types_df)
@@ -140,6 +145,8 @@ def _deltas(before, after, precision, value_cms, deletion_cms, cached) -> DataFr
         groups = _out(top, "membership", F.col("key"), bins_added=F.col("bins_added"))
         return multiplicity.unionByName(values).unionByName(groups)
 
+    # groups and hll_cells both read bins; Spark does not reuse the shuffle, so it would rerun the membership pipeline.
+    bins = _keep(bins, cached)
     groups = bins.groupBy("key").agg(
         F.collect_list(F.when(F.col("added") > 0, F.col("bin"))).alias("bins_added"),
         F.collect_list(F.when(F.col("removed") > 0, F.col("bin"))).alias("bins_removed"),
