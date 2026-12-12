@@ -14,6 +14,24 @@ The streaming runner can select `SketchEngine` with `--engine sketch`. It defaul
 
 The deletion Count-Min is shared by every (group, register, rank) bin and uses the grid width, so it saturates. On toy (p=12, w=4096), about 19k live bins fill 99% of the counters; on DBLP (1%), 2.84M bins fill all 16,384. Collisions keep departed ranks visible, so supports drift upward after deletions and minCount false positives appear. On DBLP epoch 2, support MAPE is 9.4% for `cm_hash` and 1.1% for `epoch_merge`; maxCount stays exact. The 2.84M candidate bins also live in driver Python sets, so real driver memory is higher than the reported `state_mb`. Sizing this sketch independently of the grid width is a team decision.
 
+## Spark-side aggregation (performance)
+
+Profiling DBLP (p=12, w=4096, 4g) showed most of the time in shipping deltas to the driver row by row. Spark now aggregates before the driver sees anything:
+
+- **Value frequencies.** Spark hashes each value key with the same function as `CountMinSketch` (`count_min.cell_indices`, in a pandas UDF) and sums the deltas per counter. The driver applies at most depth x width cell totals with `add_cells` instead of one update per distinct value (2.7M rows in DBLP epoch 0). `SketchEngine.value_cells = False` restores per-key rows for experiments.
+- **HLL memberships.** `register_and_rank` gives the same bins with integer operations (3x faster) and runs in a pandas UDF. Each group arrives as one row of packed `register << 6 | rank` bins: s1 gets the highest added rank per register; s2 gets its deletion Count-Min cell totals plus the added and removed bins, and checks removed bins after the batch's cells are in.
+- **s1 rebuild.** The three per-kind Spark jobs are one unioned job that returns packed registers per group.
+- **s2 statistics.** The HLL rebuild builds each group's JSON key prefix once (`estimate_encoded`), 2.2x faster per candidate.
+
+DBLP outputs are identical to the previous engine for both strategies in every epoch; toy s1 is identical. On toy s2 a few supports differ by noise (support MAPE 4.57% -> 4.59% in epoch 1), because removed bins are now checked after the whole batch rather than in Spark's row order. Both strategies now also complete DBLP with a 2g driver.
+
+| DBLP latency (s), epochs 0 / 1 / 2 | before | after |
+| --- | --- | --- |
+| s1 | 77.0 / 26.4 / 29.9 | 34.3 / 23.1 / 24.7 |
+| s2 | 98.3 / 23.1 / 18.6 | 49.5 / 18.0 / 15.0 |
+
+The remaining cost is mostly fixed Spark work per epoch (about 8 s graph update and 3.5 s input materialization) and, for s1, the dirty-group rebuild (9-11 s). `scripts_team/profile_sketch_engine.py` measures the phases; `scripts_team/plot_engine_timing.py` draws `results/figures/engine_timing.pdf` from `results/timing/`.
+
 ## Files changed
 
 | File | Change |

@@ -9,6 +9,13 @@ from array import array
 from typing import Dict, Iterable, List, Set, Tuple
 
 
+def cell_indices(key, width: int, depth: int, seed: int = 0) -> List[int]:
+    """Counter index of key in every row; Spark calls this too, so both sides hash alike."""
+    hasher = hashlib.blake2b(json.dumps(key, separators=(",", ":")).encode(),
+                             digest_size=8 * depth, salt=seed.to_bytes(16, "little"))
+    return [row * width + word % width for row, word in enumerate(struct.unpack(f"<{depth}Q", hasher.digest()))]
+
+
 class CountMinSketch:
     """depth x width signed counters with linear updates, so a deletion exactly undoes its insertion."""
 
@@ -25,8 +32,11 @@ class CountMinSketch:
 
     def _positions(self, key: tuple) -> List[int]:
         """Return the counter index of key in every row."""
+        return self._positions_of(json.dumps(key, separators=(",", ":")).encode())
+
+    def _positions_of(self, payload: bytes) -> List[int]:
         hasher = self._hasher.copy()
-        hasher.update(json.dumps(key, separators=(",", ":")).encode())
+        hasher.update(payload)
         width = self.width
         return [row * width + word % width for row, word in enumerate(self._words(hasher.digest()))]
 
@@ -39,10 +49,25 @@ class CountMinSketch:
         for i in positions:
             counts[i] += delta
 
+    def add_cells(self, cells: Iterable[Tuple[int, int]]) -> None:
+        """Add pre-aggregated (counter index, delta) pairs; reject a batch that leaves a counter negative."""
+        counts = self._counts
+        touched = []
+        for i, delta in cells:
+            counts[i] += delta
+            touched.append(i)
+        if touched and min([counts[i] for i in touched]) < 0:
+            raise ValueError("Count-Min deletion below zero")
+
     def estimate(self, key: tuple) -> int:
         """Return the minimum counter of key (never below its true frequency)."""
         counts = self._counts
         return min([counts[i] for i in self._positions(key)])
+
+    def estimate_encoded(self, payload: bytes) -> int:
+        """estimate() for a key already in its compact JSON form, for callers that build it faster."""
+        counts = self._counts
+        return min([counts[i] for i in self._positions_of(payload)])
 
     def total(self) -> int:
         """Return the total mass N (every row sums to it)."""

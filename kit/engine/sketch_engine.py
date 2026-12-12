@@ -3,6 +3,7 @@
 import logging
 import math
 import time
+from functools import reduce
 
 from pyspark.sql import DataFrame, Row, SparkSession, functions as F
 
@@ -10,9 +11,9 @@ from .cm_hash_hll import CmHashHLLManager
 from .contracts import DEFAULT_DELETIONS, DELETION_STRATEGIES, StatsTuple
 from .count_min import CountMinSketch, MultiplicitySketch
 from .epoch_merge_hll import EpochMergeHLLManager
-from .hll_sketches import HyperLogLog, validate_precision
+from .hll_sketches import RANK_BITS, HyperLogLog, validate_precision
 from .memberships import GROUP_COLUMNS
-from .sketch_deltas import sketch_deltas, subject_bin
+from .sketch_deltas import packed_bin, sketch_deltas
 from .spark_state import SparkState
 
 
@@ -20,6 +21,8 @@ LOG = logging.getLogger(__name__)
 
 
 class SketchEngine:
+    # Spark aggregates value frequencies into Count-Min cells; False sends one row per value key instead.
+    value_cells = True
     def __init__(
         self, spark: SparkSession, state_dir: str | None = None, hll_p: int = 10,
         cm_width: int = 1024, cm_depth: int = 4, deletions: str | None = None,
@@ -55,9 +58,26 @@ class SketchEngine:
 
         try:
             before, after = self.state.apply_batch(batch_df)
-            with sketch_deltas(before, after, self.hll.p) as deltas:
+            value_cms = self.value_frequency_cms if self.value_cells else None
+            deletion_cms = None if isinstance(self.hll, EpochMergeHLLManager) else self.hll.deletion_cms
+            cells = {"value_cell": [], "hll_cell": []}
+            groups = []
+            with sketch_deltas(before, after, self.hll.p, value_cms, deletion_cms) as deltas:
                 for row in deltas.toLocalIterator():
-                    self._apply_delta(row)
+                    if row.family in cells:
+                        cells[row.family].append((row.cell, row.added - row.removed))
+                    elif row.family == "membership" and deletion_cms is not None:
+                        groups.append(row)
+                    elif row.family == "membership":
+                        self._apply_group(row)
+                    else:
+                        self._apply_delta(row)
+            self.value_frequency_cms.add_cells(cells["value_cell"])
+            if deletion_cms is not None:
+                # s2 checks removed bins against the deletion sketch, so its cells go in first.
+                deletion_cms.add_cells(cells["hll_cell"])
+                for row in groups:
+                    self._apply_group(row)
             # The lazy delta query still needs both versions of the Parquet buckets.
             self.state.cleanup()
         except Exception:
@@ -72,22 +92,16 @@ class SketchEngine:
             self.value_frequency_cms.update(key, row.added - row.removed)
         elif row.family == "multiplicity":
             self.multiplicity.update(*key, row.added - row.removed)
-        else:
-            register, rank = row.bin
-            self._update_membership(key, register, rank, row.added, row.removed)
 
-    def _update_membership(self, key: tuple[str, ...], register: int, rank: int,
-                           added: int, removed: int) -> None:
+    def _apply_group(self, row: Row) -> None:
+        key = tuple(row.key)
         if isinstance(self.hll, EpochMergeHLLManager):
-            if added:
-                self.hll.add_bin(key, register, rank)
-            if removed:
+            if row.bins_added:
+                self.hll.add_bins(key, row.bins_added)
+            if row.removed:
                 self.hll.mark_dirty(key)
         else:
-            if added:
-                self.hll.add_bin(key, register, rank, added)
-            if removed:
-                self.hll.delete_bin(key, register, rank, removed)
+            self.hll.apply_group(key, row.added, row.removed, row.bins_added, row.bins_removed)
 
     def on_epoch_end(self, epoch: int) -> None:
         self._check_state()
@@ -106,8 +120,7 @@ class SketchEngine:
         self.multiplicity.retain(self.hll.keys())
 
     def _rebuild_dirty_groups(self, dirty: set[tuple[str, ...]]) -> dict[tuple[str, ...], HyperLogLog]:
-        rebuilt = {}
-        find_bin = subject_bin(self.hll.p)
+        frames = []
         for kind, columns in GROUP_COLUMNS.items():
             keys = [key for key in dirty if len(key) == len(columns)]
             if not keys:
@@ -115,17 +128,22 @@ class SketchEngine:
             schema = ", ".join(f"{column} string" for column in columns)
             keys_df = self.state.session.createDataFrame(keys, schema)
             active = self.state.get_active_memberships(kind, keys_df)
-            occupied = (
-                active.withColumn("bin", find_bin("s"))
-                .select(*columns, "bin.register", "bin.rank")
-                .groupBy(*columns, "register").agg(F.max("rank").alias("rank"))
-            )
-            # Spark returns one row per occupied register, with no subject IDs.
-            for row in occupied.toLocalIterator():
-                key = tuple(row[column] for column in columns)
-                if key not in rebuilt:
-                    rebuilt[key] = HyperLogLog(self.hll.p)
-                rebuilt[key].registers[row.register] = row.rank
+            frames.append(active.select(F.array(*columns).alias("key"), "s"))
+        if not frames:
+            return {}
+        # One Spark job for all three kinds; a group arrives as its packed occupied registers.
+        occupied = (
+            reduce(DataFrame.unionByName, frames)
+            .select("key", packed_bin(self.hll.p)("s").alias("bin"))
+            .groupBy("key", F.shiftright("bin", RANK_BITS).alias("register")).agg(F.max("bin").alias("bin"))
+            .groupBy("key").agg(F.collect_list("bin").alias("bins"))
+        )
+        rebuilt = {}
+        mask = (1 << RANK_BITS) - 1
+        for row in occupied.toLocalIterator():
+            hll = rebuilt[tuple(row.key)] = HyperLogLog(self.hll.p)
+            for packed in row.bins:
+                hll.registers[packed >> RANK_BITS] = packed & mask
         return rebuilt
 
     def current_stats(self) -> StatsTuple:

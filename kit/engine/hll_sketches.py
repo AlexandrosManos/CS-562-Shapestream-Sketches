@@ -37,17 +37,22 @@ def _hash_bits(item: str) -> str:
 
 def register_and_rank(item: str, p: int) -> tuple[int, int]:
     """Map a subject to its HLL register and rank using validated precision p."""
-    hash_bits = _hash_bits(item)
-    register_index = int(hash_bits[:p], 2)
+    # Same bits as _hash_bits, read as one integer: the first p bits pick the register.
+    value = int.from_bytes(hashlib.blake2b(item.encode("utf-8"), digest_size=_HASH_DIGEST_BYTES).digest(), "big")
+    rest = 8 * _HASH_DIGEST_BYTES - p
+    return value >> rest, rest - (value & ((1 << rest) - 1)).bit_length() + 1
 
-    leading_zeroes = 0
-    for bit in hash_bits[p:]:
-        if bit == "1":
-            break
-        leading_zeroes += 1
 
-    rank = leading_zeroes + 1
-    return register_index, rank
+# A (register, rank) bin packed in one int: the rank (at most 55 at p=10) takes the low 6 bits.
+RANK_BITS = 6
+
+
+def encode_bin(register: int, rank: int) -> int:
+    return register << RANK_BITS | rank
+
+
+def decode_bin(packed: int) -> tuple[int, int]:
+    return packed >> RANK_BITS, packed & ((1 << RANK_BITS) - 1)
 
 
 class HyperLogLog:

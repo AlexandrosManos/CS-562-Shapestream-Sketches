@@ -1,14 +1,17 @@
 """Count-Min repair of HLL registers for Variant A1."""
 
+import json
 from dataclasses import dataclass, field
 
-from .hll_sketches import GroupKey, HyperLogLog, group_key_bytes, register_and_rank, validate_precision
+from .hll_sketches import (
+    GroupKey, HyperLogLog, decode_bin, encode_bin, group_key_bytes, register_and_rank, validate_precision,
+)
 
 
 @dataclass
 class _GroupState:
     active_memberships: int = 0
-    candidates: set[tuple[int, int]] = field(default_factory=set)
+    candidates: set[int] = field(default_factory=set)  # packed (register, rank) bins
 
 
 class CmHashHLLManager:
@@ -44,7 +47,7 @@ class CmHashHLLManager:
         if group is None:
             group = self._groups[key] = _GroupState()
         group.active_memberships += count
-        group.candidates.add((register_index, rank))
+        group.candidates.add(encode_bin(register_index, rank))
 
     def delete_item(self, key: GroupKey, item: str) -> None:
         """Record one active subject leaving the group identified by key."""
@@ -65,7 +68,37 @@ class CmHashHLLManager:
 
         group.active_memberships -= count
         if bin_will_be_zero:
-            group.candidates.discard((register_index, rank))
+            group.candidates.discard(encode_bin(register_index, rank))
+
+    def apply_group(self, key: GroupKey, added: int, removed: int, bins_added, bins_removed) -> None:
+        """Apply one group's batch from Spark; its deletion_cms cells must already be added."""
+        group = self._groups.get(key)
+        if group is None:
+            if removed:
+                raise KeyError(key)
+            group = self._groups[key] = _GroupState()
+        group.active_memberships += added - removed
+        if group.active_memberships < 0:
+            raise ValueError(f"Group {key!r} lost more members than it had")
+        if not group.active_memberships:
+            del self._groups[key]
+            return
+        group.candidates.update(bins_added)
+        estimate = self._bin_estimator(key)
+        for packed in bins_removed:
+            if packed in group.candidates and estimate(packed) == 0:
+                group.candidates.discard(packed)
+
+    def _bin_estimator(self, key: GroupKey):
+        """deletion_cms.estimate((key, register, rank)) for packed bins, with the key's JSON built once."""
+        prefix = json.dumps((key,), separators=(",", ":"))[:-1]
+        estimate = self.deletion_cms.estimate_encoded
+
+        def bin_estimate(packed: int) -> int:
+            register_index, rank = decode_bin(packed)
+            return estimate(f"{prefix},{register_index},{rank}]".encode())
+
+        return bin_estimate
 
     def keys(self) -> set[GroupKey]:
         return set(self._groups)
@@ -77,10 +110,12 @@ class CmHashHLLManager:
         if group is None:
             return hll
 
-        for register_index, rank in group.candidates:
+        estimate = self._bin_estimator(key)
+        for packed in group.candidates:
+            register_index, rank = decode_bin(packed)
             if rank <= hll.registers[register_index]:
                 continue
-            if self.deletion_cms.estimate((key, register_index, rank)) > 0:
+            if estimate(packed) > 0:
                 hll.registers[register_index] = rank
         return hll
 

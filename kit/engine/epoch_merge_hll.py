@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from .hll_sketches import GroupKey, HyperLogLog, group_key_bytes, register_and_rank, validate_precision
+from .hll_sketches import RANK_BITS, GroupKey, HyperLogLog, group_key_bytes, register_and_rank, validate_precision
 
 
 class EpochMergeHLLManager:
@@ -27,6 +27,17 @@ class EpochMergeHLLManager:
 
         registers = self.pending_hlls[key].registers
         registers[register] = max(registers[register], rank)
+
+    def add_bins(self, key: GroupKey, packed_bins) -> None:
+        """Merge packed (register, rank) bins from Spark into the open epoch's HLL of key."""
+        if key not in self.pending_hlls:
+            self.pending_hlls[key] = HyperLogLog(self.p)
+        registers = self.pending_hlls[key].registers
+        mask = (1 << RANK_BITS) - 1
+        for packed in packed_bins:
+            register, rank = packed >> RANK_BITS, packed & mask
+            if rank > registers[register]:
+                registers[register] = rank
 
     def mark_dirty(self, key: GroupKey) -> None:
         self.dirty_keys.add(key)
