@@ -14,11 +14,41 @@ if str(KIT_DIR) not in sys.path:
 from scripts_team.plots import (
     _cumulative_deletions,
     _deletion_growth_averages,
+    _latency_groups,
     _tradeoff_averages,
 )
 
 
 class PlotTests(unittest.TestCase):
+    def test_latency_groups_can_use_separate_timing_csv_rows(self):
+        accuracy_rows = [
+            {
+                "dataset": "dblp",
+                "variant": "exact-run1",
+                "epoch": "0",
+                "sigma": "10",
+                "tau": "0.1",
+                "latency_s": "1.0",
+            },
+        ]
+        timing_rows = [
+            {
+                "dataset": "dblp",
+                "variant": f"exact-run{run}",
+                "epoch": "0",
+                "sigma": "10",
+                "tau": "0.1",
+                "latency_s": str(latency),
+            }
+            for run, latency in ((1, 10.0), (2, 12.0), (3, 14.0))
+        ]
+
+        self.assertEqual(_latency_groups(accuracy_rows, "dblp"), {("exact", 0): [1.0]})
+        self.assertEqual(
+            _latency_groups(timing_rows, "dblp"),
+            {("exact", 0): [10.0, 12.0, 14.0]},
+        )
+
     def test_tradeoff_averages_filter_threshold_and_average_runs_per_epoch_variant(self):
         rows = [
             {
