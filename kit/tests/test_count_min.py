@@ -186,7 +186,8 @@ class MultiplicitySketchTests(unittest.TestCase):
         for (cls, p), ks in entries.items():
             for k in ks:
                 ms.update(cls, p, k, 1)
-        expected = sum(group_key_bytes(group) + 8 * len(ks) for group, ks in entries.items())
+        expected = sum(group_key_bytes(group) + sys.getsizeof(ms.candidates[group]) + 28 * len(ks)
+                       for group, ks in entries.items())
         self.assertEqual(ms.metadata_bytes(), expected)
         self.assertEqual(ms.state_bytes(), (1 << 12) * 4 * 8)
 
