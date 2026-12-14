@@ -1,0 +1,40 @@
+{
+  "dataset": "dblp",
+  "machine": {
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  "spark": {
+    "spark.sql.shuffle.partitions": "8",
+    "spark_version": "4.2.0",
+    "spark.master": "local[*]",
+    "spark.driver.memory": "4g"
+  },
+  "epochs": {
+    "0": {
+      "mean_s": 6.9386898280014675,
+      "std_s": 2.297155509056959,
+      "min_s": 5.347610122000333,
+      "max_s": 9.572237423002662,
+      "repeats": 3
+    },
+    "1": {
+      "mean_s": 6.784145789332494,
+      "std_s": 0.3135850079168417,
+      "min_s": 6.57089600499603,
+      "max_s": 7.144205001000955,
+      "repeats": 3
+    },
+    "2": {
+      "mean_s": 5.965334079667325,
+      "std_s": 0.7750670312326633,
+      "min_s": 5.092013932997361,
+      "max_s": 6.571442799999204,
+      "repeats": 3
+    }
+  }
+}

@@ -1,0 +1,1028 @@
+[
+  {
+    "dataset": "dblp",
+    "variant": "exact",
+    "strategy": null,
+    "deletion_strategy": null,
+    "run": 1,
+    "hll_p": null,
+    "cm_width": null,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "exact",
+    "strategy": null,
+    "deletion_strategy": null,
+    "run": 2,
+    "hll_p": null,
+    "cm_width": null,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "exact",
+    "strategy": null,
+    "deletion_strategy": null,
+    "run": 3,
+    "hll_p": null,
+    "cm_width": null,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 10,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 10,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 10,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 10,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 10,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 10,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 10,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 10,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p10-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 10,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 12,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 12,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 12,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 12,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 12,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 12,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 12,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 12,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p12-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 12,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 14,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 14,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w1024",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 14,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 14,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 14,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w4096",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 14,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 1,
+    "hll_p": 14,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 2,
+    "hll_p": 14,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s1-p14-w16384",
+    "strategy": "s1",
+    "deletion_strategy": "per-epoch HLL merge",
+    "run": 3,
+    "hll_p": 14,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 10,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 10,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 10,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 10,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 10,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 10,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 10,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 10,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p10-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 10,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 12,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 12,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 12,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 12,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 12,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 12,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 12,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 12,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p12-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 12,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 14,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 14,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w1024",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 14,
+    "cm_width": 1024,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 14,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 14,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w4096",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 14,
+    "cm_width": 4096,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 1,
+    "hll_p": 14,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 2,
+    "hll_p": 14,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  },
+  {
+    "dataset": "dblp",
+    "variant": "A1-s2-p14-w16384",
+    "strategy": "s2",
+    "deletion_strategy": "Count-Min over entity hashes",
+    "run": 3,
+    "hll_p": 14,
+    "cm_width": 16384,
+    "spark_settings": {
+      "spark.sql.shuffle.partitions": "8"
+    },
+    "hostname": "db131e9b6912",
+    "cpu_cores": 10,
+    "ram_gb": 7.82,
+    "python_version": "3.12.15",
+    "platform": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.36",
+    "processor": "unknown"
+  }
+]

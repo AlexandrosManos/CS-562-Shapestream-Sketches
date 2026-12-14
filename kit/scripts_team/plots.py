@@ -12,6 +12,14 @@ from pathlib import Path
 
 KIT_DIR = Path(__file__).resolve().parents[1]
 RUN_SUFFIX = re.compile(r"-run(\d+)$")
+# Fixed series styles: colour follows the series, and each also has its own marker.
+SERIES_STYLE = {
+    "exact": {"color": "#257de0", "marker": "o"},
+    "A1 s1": {"color": "#f47230", "marker": "s"},
+    "A1 s2": {"color": "#00b894", "marker": "^"},
+    "batch re-extraction": {"color": "#f2a600", "marker": "D"},
+}
+P_MARKERS = {"10": "o", "12": "s", "14": "^"}
 METRIC_FIELDS = (
     "gold_constraints",
     "pred_constraints",
@@ -354,13 +362,15 @@ def generate_plots(
             _mean_std(f1_groups[(label, epoch)]) for epoch in epochs
         ])
         ax.errorbar(
-            epochs, means, yerr=deviations, marker="o", capsize=2, label=label
+            epochs, means, yerr=deviations, capsize=2, label=label,
+            markersize=7, linewidth=2, **SERIES_STYLE.get(label, {"marker": "o"}),
         )
     ax.set(
         xlabel="Epoch",
-        ylabel="F1",
-        title=rf"{dataset}: F1 at $\sigma=10,\ \tau=0.1$",
-        ylim=(0, 1.05),
+        ylabel="F1 (axis starts at 0.98)",
+        title=rf"{dataset}: F1 at $\sigma=10,\ \tau=0.1$ (mean of all grid configurations)",
+        ylim=(0.98, 1.002),
+        xticks=sorted({epoch for _, epoch in f1_groups}),
     )
     ax.grid(True, alpha=0.3)
     ax.legend(ncol=2, fontsize="small")
@@ -381,36 +391,42 @@ def generate_plots(
     fig, axes = plt.subplots(
         1, len(epochs), figsize=(5 * len(epochs), 4.2), squeeze=False, sharey=True
     )
+    handles = {}
     for epoch, ax in zip(epochs, axes[0]):
-        exact = [row for row in tradeoff[epoch] if row["variant"] == "exact"]
-        if exact:
-            row = exact[0]
-            ax.errorbar(
-                [_float(row, "state_mb_mean")],
-                [_float(row, "support_mape_mean")],
-                xerr=[_float(row, "state_mb_std") or 0],
-                yerr=[_float(row, "support_mape_std") or 0],
-                marker="*", markersize=11, linestyle="none", label="exact",
-            )
         for row in tradeoff[epoch]:
             parts = row["variant"].split("-")
-            if parts[0] != "A1":
+            if row["variant"] == "exact":
+                style, label = SERIES_STYLE["exact"], "exact"
+            elif parts[0] == "A1":
+                p = parts[2][1:]
+                style = {"color": SERIES_STYLE[f"A1 {parts[1]}"]["color"],
+                         "marker": P_MARKERS.get(p, "o")}
+                label = f"{parts[1]}, p={p}"
+            else:
                 continue
-            ax.errorbar(
+            handle = ax.errorbar(
                 [_float(row, "state_mb_mean")],
                 [_float(row, "support_mape_mean")],
                 xerr=[_float(row, "state_mb_std") or 0],
                 yerr=[_float(row, "support_mape_std") or 0],
-                marker="o", linestyle="none",
-                label=f"{parts[1]}, p={parts[2][1:]}, w={parts[3][1:]}",
+                linestyle="none", markersize=8, markeredgecolor="white",
+                markeredgewidth=1, **style,
             )
+            handles.setdefault(label, handle)
         ax.set(
             xlabel="State memory (MB)",
-            ylabel="Support MAPE",
             title=f"Epoch {epoch}",
         )
         ax.grid(True, alpha=0.3)
-        ax.legend(fontsize="x-small")
+    axes[0][0].set_ylabel("Support MAPE")
+    order = ["exact"] + sorted(k for k in handles if k != "exact")
+    fig.legend(
+        [handles[k] for k in order if k in handles],
+        [k for k in order if k in handles],
+        loc="center left", bbox_to_anchor=(1.0, 0.5), fontsize="small",
+        title="Count-Min width\n(1024/4096/16384)\noverlaps exactly",
+        title_fontsize="x-small",
+    )
     fig.suptitle(f"{dataset}: support error vs. state size")
     fig.tight_layout()
     tradeoff_path = out / "support_mape_vs_state_mb.png"
@@ -427,15 +443,18 @@ def generate_plots(
         means, deviations = zip(*[
             _mean_std(latency_groups[(label, epoch)]) for epoch in points
         ])
-        ax.errorbar(points, means, yerr=deviations, marker="o", capsize=2, label=label)
+        ax.errorbar(points, means, yerr=deviations, capsize=2, label=label,
+                    markersize=7, linewidth=2, **SERIES_STYLE.get(label, {"marker": "o"}))
     batch_epochs = sorted(batch)
     ax.errorbar(
         batch_epochs,
         [batch[epoch]["mean_s"] for epoch in batch_epochs],
         yerr=[batch[epoch].get("std_s", 0) for epoch in batch_epochs],
-        marker="s", capsize=2, label="batch re-extraction",
+        capsize=2, label="batch re-extraction", markersize=7, linewidth=2,
+        **SERIES_STYLE["batch re-extraction"],
     )
-    ax.set(xlabel="Epoch", ylabel="Latency (s)", title=f"{dataset}: latency per epoch")
+    ax.set(xlabel="Epoch", ylabel="Latency (s)", title=f"{dataset}: latency per epoch" + (" (Kafka source)" if timing_results_csv else ""),
+           xticks=batch_epochs or points, ylim=(0, None))
     ax.grid(True, alpha=0.3)
     ax.legend(ncol=2, fontsize="small")
     fig.tight_layout()
