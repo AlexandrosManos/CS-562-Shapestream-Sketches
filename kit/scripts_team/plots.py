@@ -362,7 +362,7 @@ def generate_plots(
             _mean_std(f1_groups[(label, epoch)]) for epoch in epochs
         ])
         ax.errorbar(
-            epochs, means, yerr=deviations, capsize=2, label=label,
+            epochs, means, yerr=deviations, capsize=2, label=label.replace("A1 s", "S"),
             markersize=7, linewidth=2, **SERIES_STYLE.get(label, {"marker": "o"}),
         )
     ax.set(
@@ -401,7 +401,7 @@ def generate_plots(
                 p = parts[2][1:]
                 style = {"color": SERIES_STYLE[f"A1 {parts[1]}"]["color"],
                          "marker": P_MARKERS.get(p, "o")}
-                label = f"{parts[1]}, p={p}"
+                label = f"{parts[1].upper()}, p={p}"
             else:
                 continue
             handle = ax.errorbar(
@@ -424,7 +424,7 @@ def generate_plots(
         [handles[k] for k in order if k in handles],
         [k for k in order if k in handles],
         loc="center left", bbox_to_anchor=(1.0, 0.5), fontsize="small",
-        title="Count-Min width\n(1024/4096/16384)\noverlaps exactly",
+        title="Three Count-Min widths\nper point: same MAPE,\nstate within 1.5 MB",
         title_fontsize="x-small",
     )
     fig.suptitle(f"{dataset}: support error vs. state size")
@@ -443,7 +443,7 @@ def generate_plots(
         means, deviations = zip(*[
             _mean_std(latency_groups[(label, epoch)]) for epoch in points
         ])
-        ax.errorbar(points, means, yerr=deviations, capsize=2, label=label,
+        ax.errorbar(points, means, yerr=deviations, capsize=2, label=label.replace("A1 s", "S"),
                     markersize=7, linewidth=2, **SERIES_STYLE.get(label, {"marker": "o"}))
     batch_epochs = sorted(batch)
     ax.errorbar(
